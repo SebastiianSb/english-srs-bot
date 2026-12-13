@@ -181,6 +181,7 @@ STREET_RAW_CATEGORIES = [
     "Playful Banter, Humor, Teasing & Sarcasm — widely understood friendly ribbing, wit, roasting, and playful sarcasm with friends (e.g., 'pull someone's leg', 'take the piss', 'buzzkill', 'deadpan', 'tongue-in-cheek', 'roast someone', 'give someone a hard time')",
     "Surprise, Relief, Shock & Social Awkwardness — vivid instinctive reactions for narrow escapes, cringe moments, embarrassment, or shock (e.g., 'dodged a bullet', 'cringe', 'mortified', 'give someone the creeps', 'jaw-dropping', 'breathe a sigh of relief')",
     "Frustration, Anger & Setting Hard Boundaries — authentic raw expressions for confronting someone or setting firm limits (e.g., 'pissed off', 'call someone out', 'draw the line', 'have a bone to pick', 'fed up', 'stand your ground')",
+    "Raw Profanity, Harsh Insults & Taboo Street Slang (🔴🔴🔴 Comprehension) — real-world adult profanity, blunt insults, and heated confrontation expressions heard in movies, series, and arguments so the learner understands them 100% with full prudence warnings (e.g., 'full of shit', 'fuck off', 'dickhead', 'asshole', 'bitch about', 'kiss my ass', 'go to hell', 'screwed up', 'cut the crap') — NEVER hateful slurs against protected groups",
 ]
 
 NEW_TERM_CATEGORIES = CORE_NEW_TERM_CATEGORIES
