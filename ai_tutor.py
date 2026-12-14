@@ -3025,12 +3025,22 @@ RECURRING L1-SPANISH ERROR PATTERNS TO TARGET:
 {errors_info}
 
 RULES:
-- Clean emojis per section, BOLD UPPERCASE headings, and ALWAYS leave a blank line (`\\n\\n`) between every section, every option, and every `<blockquote>` box so text never looks glued together!
-- IMPORTANT: Present **4 vivid, varied, engaging topic choices** (labeled `🌍 <b>OPTION A</b>`, `🌍 <b>OPTION B</b>`, `🌍 <b>OPTION C</b>`, `🌍 <b>OPTION D</b>`) inspired by the 4 topics above AND naturally aligned with the real contexts (`primary_context` / `other_context`) of the suggested vocabulary terms (1 concise, inviting prompt per option inside its own `<blockquote>...</blockquote>`, separated by blank lines — NEVER repetitive 'weekend plans / relaxing' clichés!), and tell the user they can pick **WHICHEVER ONE THEY PREFER** (or write about any topic of their own choice!).
-- From the user's vocabulary bank above, suggest 4–6 terms whose real contexts genuinely fit those 4 options cleanly (prefer versatile expressions, or make sure one of the 4 options naturally fits any specialized term's real domain!) in `<b><u>UPPERCASE</u></b>` with ONLY their concise Spanish meanings hidden inside `<blockquote expandable><b>🇪🇸 SUGGESTED MEANINGS (tap):</b>\n...</blockquote>`.
+- Clean emojis per section, BOLD UPPERCASE headings, and ALWAYS leave a real blank line between every section and every option so text never looks glued together (NEVER print literal `\\n` or `/nn` characters!).
+- IMPORTANT — NO QUOTE BOXES FOR OPTIONS: Present **4 vivid, varied, engaging topic choices** in clean plain text (DO NOT wrap the options inside `<blockquote>` boxes!) using this exact clean format:
+
+🌍 <b>OPTION A:</b> <i>[Concise, inviting prompt aligned with Option 1 &amp; suggested vocab]</i>
+
+🌍 <b>OPTION B:</b> <i>[Concise, inviting prompt aligned with Option 2 &amp; suggested vocab]</i>
+
+🌍 <b>OPTION C:</b> <i>[Concise, inviting prompt aligned with Option 3 &amp; suggested vocab]</i>
+
+🌍 <b>OPTION D:</b> <i>[Concise, inviting prompt aligned with Option 4 &amp; suggested vocab]</i>
+
+  Tell the user they can pick **WHICHEVER ONE THEY PREFER** (or write about any topic of their own choice!).
+- From the user's vocabulary bank above, suggest 4–6 terms whose real contexts genuinely fit those 4 options cleanly (prefer versatile expressions, or make sure one of the 4 options naturally fits any specialized term's real domain!) listed cleanly with `• <b><u>TERM</u></b> — <tg-spoiler>[concise Spanish meaning]</tg-spoiler>` (NO `<blockquote>` boxes!).
 - Ask the user to write **one cohesive 4–6 sentence paragraph** on their chosen option using at least **2–3 suggested terms**, natural connectors, and clean grammar (watching out for any recurring pattern listed above if non-empty).
 - Mention clearly that feedback will cover **✅ What you did well**, **❌ What to fix**, and **💡 Suggestions &amp; C1 Upgrade**.
-- Use ONLY Telegram HTML (`<b>`, `<u>`, `<i>`, `<code>`, `<blockquote>`, `<blockquote expandable>`).
+- Use ONLY Telegram HTML (`<b>`, `<u>`, `<i>`, `<code>`, `<tg-spoiler>`). DO NOT use `<blockquote>` in this prompt.
 """
         html_msg = self._call_gemini(prompt)
         return html_msg, term_names

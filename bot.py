@@ -1504,6 +1504,10 @@ def _sanitize_telegram_html(text: str) -> str:
     5. Escapa los caracteres '&', '<' y '>' que NO formen parte de las etiquetas HTML permitidas.
     6. Asegura que todas las etiquetas abiertas queden correctamente cerradas.
     """
+    # 0. Reparar secuencias literales filtradas por LLMs (\n\n, \n, /nn) -> saltos de línea reales
+    text = text.replace("\\n\\n", "\n\n").replace("\\n", "\n")
+    text = re.sub(r"(?<!\w)/nn(?!\w)", "\n\n", text, flags=re.IGNORECASE)
+
     # 1. Convertir párrafos y saltos de línea de HTML a saltos de texto
     text = re.sub(r"</p\s*>", "\n\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<p\s*>", "", text, flags=re.IGNORECASE)
