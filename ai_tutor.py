@@ -713,12 +713,22 @@ class AITutor:
             return "", ""
         return str(entry.get("prompt_cue") or "").strip(), str(entry.get("starter") or "").strip()
 
+    @staticmethod
+    def _split_grammar_title_and_formula(label: str) -> tuple[str, str]:
+        """Separa 'Third Conditional (If + Past Perfect, would have + V3)' en título limpio y fórmula."""
+        raw = str(label or "").strip()
+        m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", raw)
+        if m and m.group(1).strip():
+            return m.group(1).strip(), m.group(2).strip()
+        return raw, ""
+
     @classmethod
     def _format_grammar_examples_block(cls, grammar_name: str, count: int = 6) -> str:
-        """Formatea la explicación breve (HOW IT WORKS) + starter opcional + 6 ejemplos variados de la estructura."""
-        _, entry = cls._lookup_grammar_entry(grammar_name)
+        """Formatea el bloque de explicación + starter + 6 ejemplos numerados limpios (sin cajitas verdes)."""
+        canonical_name, entry = cls._lookup_grammar_entry(grammar_name)
         if not entry:
             return ""
+        title, formula = cls._split_grammar_title_and_formula(canonical_name or grammar_name)
         explanation = str(entry.get("explanation") or "").strip()
         starter = str(entry.get("starter") or "").strip()
         pool = [str(x).strip() for x in (entry.get("examples") or ()) if str(x).strip()]
@@ -727,35 +737,57 @@ class AITutor:
         else:
             chosen = list(pool)
             random.shuffle(chosen)
-        parts: list[str] = []
+
+        meta_lines: list[str] = []
+        if title:
+            meta_lines.append(f"<b>• Structure:</b> {html.escape(title)}")
+        if formula:
+            meta_lines.append(f"<b>• Formula:</b> <code>{html.escape(formula)}</code>")
         if explanation:
-            parts.append(f"📐 <b>HOW IT WORKS:</b> <i>{html.escape(explanation)}</i>")
+            meta_lines.append(f"<b>• Use:</b> {html.escape(explanation)}")
         if starter:
-            parts.append(f"🚀 <b>EASY STARTER (optional):</b> <code>{html.escape(starter)}</code>")
+            meta_lines.append(f"<b>• Starter:</b> <code>{html.escape(starter)}</code>")
+
+        parts: list[str] = []
+        if meta_lines:
+            parts.append("\n".join(meta_lines))
         if chosen:
-            parts.append(f"💬 <b>GRAMMAR EXAMPLES ({len(chosen)} varied uses — without target terms):</b>")
-            for ex in chosen:
-                parts.append(f'<blockquote>"{html.escape(ex)}"</blockquote>')
+            ex_lines = [f"<b>{i}.</b> {html.escape(ex)}" for i, ex in enumerate(chosen, start=1)]
+            parts.append(f"💬 <b>EXAMPLES ({len(chosen)})</b>\n\n" + "\n".join(ex_lines))
         return "\n\n".join(parts)
+
+    @classmethod
+    def _format_grammar_section(cls, grammar_name: str, count: int = 6) -> str:
+        """Devuelve la sección completa de GRAMMAR BONUS limpia, con separador visual, lista para Telegram."""
+        canonical_name, entry = cls._lookup_grammar_entry(grammar_name)
+        divider = "<code>────────────────────</code>"
+        header = "🧩 <b>GRAMMAR BONUS</b>  <i>(optional • not graded)</i>"
+        if not entry:
+            title, formula = cls._split_grammar_title_and_formula(grammar_name)
+            line = f"<b>• Structure:</b> {html.escape(title)}"
+            if formula:
+                line += f"\n<b>• Formula:</b> <code>{html.escape(formula)}</code>"
+            return f"{divider}\n\n{header}\n\n{line}"
+        body = cls._format_grammar_examples_block(canonical_name or grammar_name, count=count)
+        return f"{divider}\n\n{header}\n\n{body}" if body else f"{divider}\n\n{header}"
 
     @classmethod
     def _ensure_grammar_examples(cls, prompt_html: str, grammar_name: str) -> str:
         """
-        Garantiza que SIEMPRE que un reto incluya SUGGESTED GRAMMAR muestre:
-        1) explicación clara (`📐 HOW IT WORKS:`),
-        2) starter opcional (`🚀 EASY STARTER (optional):`), y
-        3) los 6 ejemplos variados en `<blockquote>` (sin filtrar términos objetivo).
+        Normaliza SIEMPRE el bloque de gramática sugerida (SUGGESTED GRAMMAR / GRAMMAR BONUS)
+        al diseño limpio y organizado (separador + Structure/Formula/Use/Starter + 6 ejemplos numerados sin cajitas).
         """
         if not prompt_html or not grammar_name:
             return prompt_html
-        if "SUGGESTED GRAMMAR" not in prompt_html.upper():
+        upper = prompt_html.upper()
+        if "SUGGESTED GRAMMAR" not in upper and "GRAMMAR BONUS" not in upper:
             return prompt_html
         canonical_name, entry = cls._lookup_grammar_entry(grammar_name)
         if not entry:
             return prompt_html
 
         m = re.search(
-            r"(?:🧩\s*)?<b>\s*SUGGESTED GRAMMAR\b[^\n]*",
+            r"(?:<code>─+</code>\s*)?(?:🧩\s*)?<b>\s*(?:SUGGESTED GRAMMAR|GRAMMAR BONUS)\b[^\n]*",
             prompt_html,
             re.IGNORECASE,
         )
@@ -763,10 +795,12 @@ class AITutor:
             return prompt_html
 
         tail = prompt_html[m.start() :]
-        has_explanation = "HOW IT WORKS" in tail.upper()
-        has_starter = (not entry.get("starter")) or ("EASY STARTER" in tail.upper())
-        example_count = tail.lower().count("<blockquote>")
-        if has_explanation and has_starter and example_count >= 6:
+        if (
+            "🧩 <b>GRAMMAR BONUS</b>" in tail
+            and "<b>• Structure:</b>" in tail
+            and "<b>6.</b>" in tail
+            and "<blockquote>" not in tail.lower()
+        ):
             return prompt_html
 
         prefix = prompt_html[: m.start()].rstrip()
@@ -775,12 +809,7 @@ class AITutor:
         if split_idx != -1:
             trailing_split = "\n" + tail[split_idx:].lstrip()
 
-        header_line = (
-            f"🧩 <b>SUGGESTED GRAMMAR (OPTIONAL — NOT GRADED):</b> "
-            f"<code>{html.escape(canonical_name or grammar_name)}</code>"
-        )
-        examples_block = cls._format_grammar_examples_block(canonical_name or grammar_name, count=6)
-        rebuilt = f"{header_line}\n\n{examples_block}" if examples_block else header_line
+        rebuilt = cls._format_grammar_section(canonical_name or grammar_name, count=6)
         if prefix:
             return f"{prefix}\n\n{rebuilt}{trailing_split}"
         return f"{rebuilt}{trailing_split}"
@@ -800,7 +829,7 @@ class AITutor:
         session_used = list(active_challenge.get("used_grammars") or [])
         next_grammar = self._pick_grammar_suggestion(recent_grammars=list(recent_grammars or []) + session_used)
         grammar_cue, grammar_starter = self._get_grammar_sync_info(next_grammar)
-        examples_block = self._format_grammar_examples_block(next_grammar)
+        grammar_section = self._format_grammar_section(next_grammar)
 
         if next_step_num == total_steps and len(target_terms) >= 2 and total_steps != 4:
             all_terms_html = " + ".join(f"<b><u>{html.escape(t.upper())}</u></b>" for t in target_terms)
@@ -821,13 +850,10 @@ class AITutor:
             )
             parts = [
                 f"🎯 <b>PRACTICE — STEP {next_step_num} OF {total_steps} (FINAL SYNTHESIS)</b>  <code>[{dots}]</code>\n<code>───────────────</code>",
-                f"📌 <b>COMBINE TERMS:</b> {all_terms_html}",
-                context_line,
-                f"✍️ <b>CHALLENGE:</b> <i>Write or record 2 simple sentences combining {all_terms_html} about anything that comes to mind.{starter_nudge}</i>",
-                f"🧩 <b>SUGGESTED GRAMMAR (OPTIONAL — NOT GRADED):</b> <code>{html.escape(next_grammar)}</code>",
+                f"📌 <b>COMBINE TERMS:</b> {all_terms_html}\n{context_line}",
+                f"✍️ <b>CHALLENGE</b>\n<i>Write or record 2 simple sentences combining {all_terms_html} about anything that comes to mind.{starter_nudge}</i>",
+                grammar_section,
             ]
-            if examples_block:
-                parts.append(examples_block)
             return "\n\n".join(parts)
 
         if total_steps <= 3:
@@ -878,16 +904,11 @@ class AITutor:
 
         parts = [
             f"🎯 <b>PRACTICE — STEP {next_step_num} OF {total_steps}</b>  <code>[{dots}]</code>\n<code>───────────────</code>",
-            f"📌 <b>TARGET TERM:</b> <b><u>{html.escape(next_term)}</u></b>{round_chip}",
-            context_line,
+            f"📌 <b>TARGET TERM:</b> <b><u>{html.escape(next_term)}</u></b>{round_chip}\n{context_line}",
             challenge_line,
         ]
         if include_grammar_here:
-            parts.append(
-                f"🧩 <b>SUGGESTED GRAMMAR (OPTIONAL — NOT GRADED):</b> <code>{html.escape(next_grammar)}</code>"
-            )
-            if examples_block:
-                parts.append(examples_block)
+            parts.append(grammar_section)
         return "\n\n".join(parts)
 
     @staticmethod
@@ -1850,12 +1871,7 @@ class AITutor:
                 picked_categories.append(CONNECTOR_DISCOURSE_SUBTYPES[subtype_name])
                 used_connector_slot = True
             remaining_ai = max(0, ai_needed - len(picked_categories))
-            # En /new estándar, como máximo 1 slot casual/street en ~25% de las sesiones (nunca dominando la sesión)
-            if remaining_ai >= 2 and random.random() < 0.25:
-                picked_categories.extend(
-                    _sample_fresh_categories(STREET_RAW_CATEGORIES, 1, "_recent_street_categories")
-                )
-                remaining_ai -= 1
+            # /new toma 100% aleatoriamente de las 10 categorías C1 principales (/street tiene sus propios días Mar/Jue/Sáb)
             if remaining_ai > 0:
                 picked_categories.extend(
                     _sample_fresh_categories(CORE_NEW_TERM_CATEGORIES, remaining_ai, "_recent_new_categories")
@@ -1941,7 +1957,7 @@ Fill the structured JSON accurately for all 3 terms:
     - If the term is notably common in or specific to certain countries (🇺🇸 US, 🇬🇧 UK, 🇦🇺 Australia, 🇨🇦 Canada, 🇮🇪 Ireland, 🇳🇿 New Zealand), write 1 crisp English sentence STARTING with the relevant country flag emoji(s) stating clearly where it is common vs less common (e.g., `"🇺🇸 Very common in the US; understood in 🇬🇧 UK & 🇦🇺 Australia, though less frequently used there."` or `"🇬🇧🇦🇺 Common in the UK and Australia; rare in 🇺🇸 the US (where '…' is preferred)."`).
   * `social_register`: **CONDITIONAL PRUDENCE TRAFFIC LIGHT (IN ENGLISH — ALWAYS TRIPLE EMOJI)!**
     - If the term is neutral standard English safe in any setting (including work/formal talk), set `social_register` to `null` (or `""`).
-    - ONLY if the term is casual slang, dating/romance/intimacy talk, raw venting/anger, playful teasing/banter, colloquial swearing, or an insult/taboo expression, write 1 crisp English sentence starting with the EXACT TRIPLE traffic-light emoji:
+    - ALWAYS tag casual slang, hype/excitement slang (e.g., 'stoked', 'crush it'), chill/street-smart slang (e.g., 'wing it', 'rip-off', 'play it cool'), dating/romance/intimacy talk, playful teasing/banter, raw venting/anger, colloquial swearing, or an insult/taboo expression with 1 crisp English sentence starting with the EXACT TRIPLE traffic-light emoji:
       - `🟢🟢🟢` Casual / Safe Slang — e.g., `"🟢🟢🟢 Casual slang — safe with friends, dates, and relaxed everyday talk (too informal for formal reports)."`
       - `🟡🟡🟡` Raw / Venting / Strong Informal — e.g., `"🟡🟡🟡 Raw emotional venting / mild swearing — very natural with close friends; avoid at work or with strangers."`
       - `🔴🔴🔴` Offensive / Direct Insult / Taboo — e.g., `"🔴🔴🔴 Direct insult / taboo — essential to recognize when natives use it; use with extreme caution (confrontational or offensive)."`
@@ -2434,7 +2450,7 @@ CRITICAL FORMATTING RULES:
         grammar_eval_rule = (
             "2. Evaluate VOCABULARY, WRITING QUALITY & OPTIONAL SUGGESTED GRAMMAR:\n"
             "   - Check target word meaning, prepositions, collocations, spelling, and natural English phrasing.\n"
-            "   - Inspect whether the user attempted the `SUGGESTED GRAMMAR (OPTIONAL — NOT GRADED)` shown in `ACTIVE CHALLENGE CONTEXT`:\n"
+            "   - Inspect whether the user attempted the optional grammar shown in `ACTIVE CHALLENGE CONTEXT` (`🧩 GRAMMAR BONUS` / `SUGGESTED GRAMMAR`):\n"
             "     a) **Used it WELL / naturally:** set `grammar_bonus_used: true` and INCLUDE a `🧩 <b>SUGGESTED GRAMMAR:</b>` block praising/recognizing their good use.\n"
             "     b) **Attempted it, but with a mistake:** set `grammar_bonus_used: false` and INCLUDE a `🧩 <b>SUGGESTED GRAMMAR:</b>` block highlighting what went wrong and showing the clean fix (`<code>...</code> ➔ <code>...</code>`).\n"
             "     c) **Did NOT attempt it at all:** set `grammar_bonus_used: false` and **SILENTLY IGNORE IT** — OMIT the `🧩 <b>SUGGESTED GRAMMAR:</b>` block completely and do NOT mention the suggested grammar anywhere in `feedback_message`!\n"

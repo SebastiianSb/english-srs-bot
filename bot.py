@@ -172,7 +172,7 @@ def _build_schedule_overview() -> dict[str, Any]:
             "active_today": not consolidation,
             "items": [
                 {"time": "08:00 AM", "cmd": "/review", "label": "Early Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
-                {"time": "09:20 AM", "cmd": "/new", "label": "Daily C1 Vocabulary", "note": "3 terms • 7 steps"},
+                {"time": "09:20 AM", "cmd": "/new · /street", "label": "Daily C1 (Mon/Wed/Fri) · Street (Tue/Thu)", "note": "3 terms • 7 steps • random category"},
                 {"time": "10:40 AM", "cmd": "/read", "label": "Morning Context Reading", "note": "Article + HVPT Audio + Quiz"},
                 {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
                 {"time": "12:00 PM", "cmd": "/fluent · /debate", "label": "Fluency 4-3-2 (Mon/Wed/Fri) · Debate (Tue)", "note": "Voice drill"},
@@ -195,7 +195,7 @@ def _build_schedule_overview() -> dict[str, Any]:
                 {"time": "10:15 AM", "cmd": "/shadow", "label": "Weekend Shadowing Drill", "note": "Saturdays only"},
                 {"time": "11:00 AM", "cmd": "/flash", "label": "Lightning Flashcards", "note": "5 quick FSRS cards · 60s"},
                 {"time": "02:00 PM", "cmd": "/mix", "label": "Afternoon Adaptive Mix Quiz", "note": "10 varied MCQs (A–D)"},
-                {"time": "04:00 PM", "cmd": "/street", "label": "Street & Real-Life English", "note": "Hype, banter, dating, street smarts & real slang"},
+                {"time": "04:00 PM", "cmd": "/street · /new", "label": "Street (Sat) · Daily C1 (Sun)", "note": "3 terms • 7 steps • random category"},
                 {"time": "05:00 PM", "cmd": "/link", "label": "Connected Speech Lab", "note": "Natural speed linking"},
                 {"time": "07:00 PM", "cmd": "/write", "label": "Weekly Writing Challenge", "note": "Sundays only · 4 general topics"},
                 {"time": "09:30 PM", "cmd": "/production", "label": "Nightly Active Recall", "note": "3 steps"},
@@ -1413,7 +1413,7 @@ _SECTION_EMOJI_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _BOLD_FIELD_HEADER_RE = re.compile(
-    r"^\s*<b>(?:SPANISH MEANING|MEANING|DEFINITION|PRIMARY CONTEXT|OTHER CONTEXT|CONTEXT &amp; SCENARIO|CONTEXT & SCENARIO|CONTEXT FOCUS|CONTEXT SHIFT|CONTEXT|EASY STARTER|GLOBAL ENGLISH|REGIONAL USAGE|SOCIAL REGISTER|SOCIAL NUANCE|NEXT REVIEW|SCHEDULED REVIEW|SCHEDULED|PRIORITY FOCUS|SYNONYMS|USAGE|COLLOCATIONS|EXAMPLES|TARGET TERM|COMBINE TERMS|SUGGESTED TOPIC|TOPIC|TITLE|SUGGESTED GRAMMAR|GRAMMAR EXAMPLES|CHALLENGE|WHAT YOU DID WELL|WHAT TO FIX|SUGGESTIONS|PRONUNCIATION|ARTICLE|RESULTS|FSRS MEMORY|FSRS|FOCUS SOUND|MECHANISM|HOW IT WORKS|OPTION [A-D]|STRENGTHS|FIXES|C1 UPGRADE|DAILY STREAK|MEMORY BANK|DUE TODAY|WORD QUEUE|GRAMMAR BANK|READING TOPIC BANK|VOCABULARY BANK|ACTIVE TARGET|HARD TERMS|WEEKLY ACTIVITY|UPCOMING SCHEDULE|HARDEST TERMS|STRONGEST TERMS|VOCABULARY MIX)\b",
+    r"^\s*<b>(?:SPANISH MEANING|MEANING|DEFINITION|PRIMARY CONTEXT|OTHER CONTEXT|CONTEXT &amp; SCENARIO|CONTEXT & SCENARIO|CONTEXT FOCUS|CONTEXT SHIFT|CONTEXT|EASY STARTER|GRAMMAR BONUS|GLOBAL ENGLISH|REGIONAL USAGE|SOCIAL REGISTER|SOCIAL NUANCE|NEXT REVIEW|SCHEDULED REVIEW|SCHEDULED|PRIORITY FOCUS|SYNONYMS|USAGE|COLLOCATIONS|EXAMPLES|TARGET TERM|COMBINE TERMS|SUGGESTED TOPIC|TOPIC|TITLE|SUGGESTED GRAMMAR|GRAMMAR EXAMPLES|CHALLENGE|WHAT YOU DID WELL|WHAT TO FIX|SUGGESTIONS|PRONUNCIATION|ARTICLE|RESULTS|FSRS MEMORY|FSRS|FOCUS SOUND|MECHANISM|HOW IT WORKS|OPTION [A-D]|STRENGTHS|FIXES|C1 UPGRADE|DAILY STREAK|MEMORY BANK|DUE TODAY|WORD QUEUE|GRAMMAR BANK|READING TOPIC BANK|VOCABULARY BANK|ACTIVE TARGET|HARD TERMS|WEEKLY ACTIVITY|UPCOMING SCHEDULE|HARDEST TERMS|STRONGEST TERMS|VOCABULARY MIX)\b",
     re.IGNORECASE,
 )
 
@@ -6658,11 +6658,21 @@ async def post_init(application: Application) -> None:
         id="early_morning_review",
         replace_existing=True,
     )
+    # Alternancia semanal 09:20 AM (días hábiles): Lun/Mié/Vie -> /new | Mar/Jue -> /street
     scheduler.add_job(
         job_morning_new_terms,
-        CronTrigger(day_of_week="mon-fri", hour=9, minute=20, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=20, timezone=BOGOTA_TZ),
+        kwargs={"mode": "standard", "schedule_mode": "weekday"},
         args=[application],
         id="morning_new_terms",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        job_morning_new_terms,
+        CronTrigger(day_of_week="tue,thu", hour=9, minute=20, timezone=BOGOTA_TZ),
+        kwargs={"mode": "street", "schedule_mode": "weekday"},
+        args=[application],
+        id="morning_street_terms",
         replace_existing=True,
     )
     # PAUSADO para reducir sobrecarga y evitar pisar /new (sigue disponible manualmente con /check):
@@ -6737,9 +6747,18 @@ async def post_init(application: Application) -> None:
         id="weekend_prepositions",
         replace_existing=True,
     )
+    # Alternancia fines de semana y festivos 04:00 PM: Dom (y festivos Lun/Mié/Vie) -> /new | Sáb (y festivos Mar/Jue) -> /street
     scheduler.add_job(
         job_morning_new_terms,
-        CronTrigger(day_of_week="mon-sun", hour=16, minute=0, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri,sun", hour=16, minute=0, timezone=BOGOTA_TZ),
+        kwargs={"mode": "standard", "schedule_mode": "consolidation"},
+        args=[application],
+        id="weekend_afternoon_new",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        job_morning_new_terms,
+        CronTrigger(day_of_week="tue,thu,sat", hour=16, minute=0, timezone=BOGOTA_TZ),
         kwargs={"mode": "street", "schedule_mode": "consolidation"},
         args=[application],
         id="weekend_afternoon",
@@ -6875,10 +6894,18 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_new_terms,
-        CronTrigger(day_of_week="mon-fri", hour=9, minute=5, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=5, timezone=BOGOTA_TZ),
         kwargs={"mode": "standard", "schedule_mode": "weekday"},
         args=[application],
         id="prewarm_weekday_new_terms",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        job_prewarm_new_terms,
+        CronTrigger(day_of_week="tue,thu", hour=9, minute=5, timezone=BOGOTA_TZ),
+        kwargs={"mode": "street", "schedule_mode": "weekday"},
+        args=[application],
+        id="prewarm_weekday_street_terms",
         replace_existing=True,
     )
     scheduler.add_job(
@@ -6915,7 +6942,15 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_new_terms,
-        CronTrigger(day_of_week="mon-sun", hour=15, minute=45, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri,sun", hour=15, minute=45, timezone=BOGOTA_TZ),
+        kwargs={"mode": "standard", "schedule_mode": "consolidation"},
+        args=[application],
+        id="prewarm_weekend_new_terms",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        job_prewarm_new_terms,
+        CronTrigger(day_of_week="tue,thu,sat", hour=15, minute=45, timezone=BOGOTA_TZ),
         kwargs={"mode": "street", "schedule_mode": "consolidation"},
         args=[application],
         id="prewarm_weekend_street_terms",
