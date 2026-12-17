@@ -154,6 +154,8 @@ class SRSManager:
             "last_reading_terms": [],  # términos usados en lecturas recientes (para rotación aleatoria)
             "recent_grammars": [],  # últimas 42 estructuras gramaticales B2/C1/C2 sugeridas (anti-repetición)
             "connector_subtype_idx": 0,  # sub-rotación interna: Sentence Starter -> Linking -> Discourse Marker
+            "new_category_deck": [],  # mazo barajado persistente para /new (garantiza estudiar 100% de las 10 categorías)
+            "street_category_deck": [],  # mazo barajado persistente para /street (garantiza 100% de las 11 categorías incl. 🟡 y 🔴)
             "daily_activity": {},  # conteo diario YYYY-MM-DD para /stats y /chart (últimos 60 días)
             "hard_checkin": None,  # sesión interactiva del check-in semanal de términos difíciles (/hard)
             "error_bank": {},  # banco contrastivo ES->EN de errores recurrentes detectados
@@ -943,6 +945,72 @@ class SRSManager:
 
     def advance_connector_subtype(self, save_now: bool = True) -> str:
         return self.get_next_connector_subtype(advance=True, save_now=save_now)
+
+    # -------------------------------------------------------------------------
+    # Mazo Barajado Persistente de Categorías (Shuffle-Bag para /new y /street)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _deck_key_for_mode(mode: str) -> str:
+        return "street_category_deck" if str(mode or "").strip().lower() in ("street", "raw") else "new_category_deck"
+
+    def peek_category_deck(self, mode: str, total_categories: int, count: int) -> list[int]:
+        """
+        Devuelve los próximos `count` índices únicos de categoría de forma aleatoria tipo shuffle-bag,
+        sin consumirlos todavía. Garantiza que TODAS las categorías (incluyendo 🟡 y 🔴 en /street)
+        se estudien exactamente una vez por ciclo incluso tras reinicios de Render.
+        """
+        if total_categories <= 0 or count <= 0:
+            return []
+        key = self._deck_key_for_mode(mode)
+        raw = self.data.get(key)
+        deck = [int(i) for i in raw if isinstance(i, int) and 0 <= i < total_categories] if isinstance(raw, list) else []
+
+        needed = min(count, total_categories)
+        while len({x for x in deck[:needed]}) < needed:
+            tail_in_use = list(deck)
+            next_bag = list(range(total_categories))
+            random.shuffle(next_bag)
+            # Evita repetir una categoría justo en la frontera entre dos ciclos dentro de la misma sesión
+            boundary = set(tail_in_use[-needed:])
+            safe_front = [i for i in next_bag if i not in boundary]
+            safe_back = [i for i in next_bag if i in boundary]
+            deck.extend(safe_front + safe_back)
+
+        # Seleccionar `needed` únicos respetando estrictamente el orden del frente del mazo
+        picked: list[int] = []
+        seen: set[int] = set()
+        for idx in deck:
+            if idx not in seen:
+                picked.append(idx)
+                seen.add(idx)
+            if len(picked) == needed:
+                break
+        self.data[key] = deck
+        return picked
+
+    def consume_category_indices(
+        self,
+        mode: str,
+        total_categories: int,
+        used_indices: list[int],
+        *,
+        save_now: bool = False,
+    ) -> None:
+        """Consume del mazo persistente las categorías ya entregadas en una sesión real."""
+        if total_categories <= 0 or not used_indices:
+            return
+        key = self._deck_key_for_mode(mode)
+        raw = self.data.get(key)
+        deck = [int(i) for i in raw if isinstance(i, int) and 0 <= i < total_categories] if isinstance(raw, list) else []
+        for idx in used_indices:
+            if idx in deck:
+                deck.remove(idx)
+        if not deck:
+            deck = list(range(total_categories))
+            random.shuffle(deck)
+        self.data[key] = deck
+        if save_now:
+            self.save()
 
     # -------------------------------------------------------------------------
     # Registro de Actividad Diaria (Últimos 60 Días para /stats y /chart)

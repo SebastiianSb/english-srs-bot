@@ -729,6 +729,7 @@ class AITutor:
         if not entry:
             return ""
         title, formula = cls._split_grammar_title_and_formula(canonical_name or grammar_name)
+        explanation_es = str(entry.get("explanation_es") or "").strip()
         explanation = str(entry.get("explanation") or "").strip()
         starter = str(entry.get("starter") or "").strip()
         pool = [str(x).strip() for x in (entry.get("examples") or ()) if str(x).strip()]
@@ -743,8 +744,10 @@ class AITutor:
             meta_lines.append(f"<b>• Structure:</b> {html.escape(title)}")
         if formula:
             meta_lines.append(f"<b>• Formula:</b> <code>{html.escape(formula)}</code>")
+        if explanation_es:
+            meta_lines.append(f"<b>• De qué trata:</b> {html.escape(explanation_es)}")
         if explanation:
-            meta_lines.append(f"<b>• Use:</b> {html.escape(explanation)}")
+            meta_lines.append(f"<b>• Key rule:</b> <i>{html.escape(explanation)}</i>")
         if starter:
             meta_lines.append(f"<b>• Starter:</b> <code>{html.escape(starter)}</code>")
 
@@ -798,6 +801,7 @@ class AITutor:
         if (
             "🧩 <b>GRAMMAR BONUS</b>" in tail
             and "<b>• Structure:</b>" in tail
+            and "<b>• De qué trata:</b>" in tail
             and "<b>6.</b>" in tail
             and "<blockquote>" not in tail.lower()
         ):
@@ -1809,6 +1813,7 @@ class AITutor:
         next_review_label: str = "",
         connector_subtype: str | None = None,
         include_connector_slot: bool | None = None,
+        assigned_category_indices: list[int] | None = None,
     ) -> dict[str, Any]:
         """
         Genera 3 términos nuevos mezclando aleatoriamente las categorías existentes junto con la cola del usuario (/add).
@@ -1829,29 +1834,47 @@ class AITutor:
         ai_needed = max(0, 3 - len(custom_list))
         used_connector_slot = False
         picked_categories: list[str] = []
+        used_category_indices: list[int] = []
 
-        def _sample_fresh_categories(pool: list[str], k: int, recent_attr: str) -> list[str]:
+        def _sample_fresh_categories(pool: list[str], k: int, recent_attr: str) -> tuple[list[str], list[int]]:
             if k <= 0 or not pool:
-                return []
+                return [], []
+            if assigned_category_indices is not None:
+                valid_assigned = [
+                    int(i) for i in assigned_category_indices if isinstance(i, int) and 0 <= i < len(pool)
+                ]
+                chosen_idx: list[int] = []
+                for idx in valid_assigned:
+                    if idx not in chosen_idx:
+                        chosen_idx.append(idx)
+                    if len(chosen_idx) == min(k, len(pool)):
+                        break
+                if len(chosen_idx) < min(k, len(pool)):
+                    rest_idx = [i for i in range(len(pool)) if i not in chosen_idx]
+                    random.shuffle(rest_idx)
+                    chosen_idx.extend(rest_idx[: min(k, len(pool)) - len(chosen_idx)])
+                return [pool[i] for i in chosen_idx], chosen_idx
+
             recent = list(getattr(self, recent_attr, []))
             recent_labels = {r.split(" — ", 1)[0].strip().lower() for r in recent[-6:] if r}
-            fresh = [c for c in pool if c.split(" — ", 1)[0].strip().lower() not in recent_labels]
-            if len(fresh) < k:
-                # Completa con las menos recientes sin duplicar dentro de la misma sesión
-                rest = [c for c in pool if c not in fresh]
-                random.shuffle(rest)
-                chosen = list(fresh)
-                random.shuffle(chosen)
-                chosen = (chosen + rest)[: min(k, len(pool))]
+            fresh_idx = [
+                i for i, c in enumerate(pool) if c.split(" — ", 1)[0].strip().lower() not in recent_labels
+            ]
+            if len(fresh_idx) < k:
+                rest_idx = [i for i in range(len(pool)) if i not in fresh_idx]
+                random.shuffle(rest_idx)
+                random.shuffle(fresh_idx)
+                chosen_idx = (fresh_idx + rest_idx)[: min(k, len(pool))]
             else:
-                chosen = random.sample(fresh, k)
+                chosen_idx = random.sample(fresh_idx, k)
+            chosen = [pool[i] for i in chosen_idx]
             if hasattr(self, recent_attr):
                 labels = [c.split(" — ", 1)[0].strip() for c in chosen]
                 setattr(self, recent_attr, (recent + labels)[-8:])
-            return chosen
+            return chosen, chosen_idx
 
         if clean_mode == "street":
-            picked_categories = _sample_fresh_categories(
+            picked_categories, used_category_indices = _sample_fresh_categories(
                 STREET_RAW_CATEGORIES,
                 ai_needed,
                 "_recent_street_categories",
@@ -1871,11 +1894,13 @@ class AITutor:
                 picked_categories.append(CONNECTOR_DISCOURSE_SUBTYPES[subtype_name])
                 used_connector_slot = True
             remaining_ai = max(0, ai_needed - len(picked_categories))
-            # /new toma 100% aleatoriamente de las 10 categorías C1 principales (/street tiene sus propios días Mar/Jue/Sáb)
+            # /new toma 100% aleatoriamente del mazo persistente de las 10 categorías C1 principales (/street tiene Mar/Jue/Sáb)
             if remaining_ai > 0:
-                picked_categories.extend(
-                    _sample_fresh_categories(CORE_NEW_TERM_CATEGORIES, remaining_ai, "_recent_new_categories")
+                cats, cat_idxs = _sample_fresh_categories(
+                    CORE_NEW_TERM_CATEGORIES, remaining_ai, "_recent_new_categories"
                 )
+                picked_categories.extend(cats)
+                used_category_indices.extend(cat_idxs)
 
         slots: list[dict[str, str]] = (
             [{"source": "queue", "value": w} for w in custom_list]
@@ -1897,9 +1922,10 @@ class AITutor:
             "Generate EXACTLY 3 terms following these randomized slot assignments "
             "(prioritizing high-frequency, widely used modern international English across all AI-selected slots; "
             "if a slot comes from the user's personal study queue, teach it faithfully in its authentic real-world context).\n"
-            "CRITICAL TONE & THEMATIC DIVERSITY RULE: Cover genuinely DIFFERENT emotional tones and life areas across the 3 terms! "
-            "NEVER default to anger/frustration/irritation idioms (like 'fly off the handle', 'blow a fuse', 'get under someone's skin', 'lose one's cool', 'snap at') "
-            "unless a slot EXPLICITLY assigns the 'Frustration, Anger & Setting Hard Boundaries' category — and NEVER generate more than ONE anger/frustration term in the same session!\n"
+            "STRICT CATEGORY FIDELITY RULE: Honor EVERY assigned category faithfully — DO NOT water down, censor, or replace "
+            "'Frustration, Anger & Setting Hard Boundaries' (🟡🟡🟡) or 'Raw Profanity, Harsh Insults & Taboo Street Slang' (🔴🔴🔴) "
+            "with a mild or polite phrase when that slot is assigned (educational adult comprehension; no hateful slurs against protected groups). "
+            "Conversely, NEVER pick anger/frustration/irritation idioms for slots that do NOT explicitly assign that category!\n"
             + "\n".join(slot_lines)
         )
 
@@ -1980,6 +2006,7 @@ Fill the structured JSON accurately for all 3 terms:
                 item["context"] = f"Primary: {p_ctx} | Other: {o_ctx}" if (p_ctx and o_ctx) else (p_ctx or o_ctx)
         parsed["suggested_grammar"] = suggested_grammar
         parsed["used_connector_slot"] = used_connector_slot
+        parsed["used_category_indices"] = used_category_indices
         parsed["message"] = self._build_morning_message(
             parsed,
             mode=clean_mode,

@@ -899,10 +899,74 @@ B2_C1_GRAMMAR_PROMPT_CUES: dict[str, tuple[str, str]] = {
     ),
 }
 
+# Explicaciones claras en español ("De qué trata") para cada una de las 59 estructuras
+B2_C1_GRAMMAR_ES_EXPLANATIONS: dict[str, str] = {
+    "Time & Moment Relative Clause (The moment in which... / The point at which... / The day on which...)": "Señala el instante o punto exacto en el que algo cambió o te diste cuenta de algo (equivale a 'el momento en el que...', 'el punto en que...', 'el día en que...').",
+    "Formal Preposition + Which (in which / by which / through which / to which / for which)": "Conecta un sustantivo con una preposición + 'which' ('en el cual', 'por medio del cual', 'a través del cual') para sonar más preciso y elegante al explicar algo.",
+    "It-Cleft Sentence (It was... that / It's... who...)": "Sirve para enfatizar exactamente a una persona, razón o detalle ('Fue [X] lo que...', 'Es [X] quien...').",
+    "What-Cleft / Wh-Cleft (What really matters is... / What surprised me was...)": "Pone al principio 'Lo que...' para darle más impacto a la idea principal al final ('Lo que realmente me sorprendió fue...').",
+    "All-Cleft Emphasis (All I wanted was... / All that matters is...)": "Sirve para decir 'Lo único que...' ('Lo único que quería era...', 'Lo único que importa es...').",
+    "Noun-Head Cleft (The thing that threw me off was... / The reason I left was...)": "Enfoca la atención en un punto concreto usando 'Lo que / La razón por la que / El lugar donde... fue...'.",
+    "Second Conditional (If + Past Simple, would / could + base verb)": "Habla de situaciones hipotéticas o poco probables en el presente o futuro ('Si tuviera..., haría / podría...').",
+    "Third Conditional (If + Past Perfect, would have + V3)": "Imagina cómo habría terminado distinto algo que ya pasó y no se puede cambiar ('Si hubiera..., habría...').",
+    "Mixed Conditional (If + Past Perfect, would + base verb now)": "Conecta una decisión del pasado con una consecuencia que vivirías hoy ('Si hubiera hecho [X], ahora estaría [Y]').",
+    "Inverted Conditional without 'If' (Had I known..., ... / Were it not for..., ...)": "Es un condicional elegante que elimina el 'if' invirtiendo el verbo ('De haber sabido...', 'Si no fuera por...').",
+    "Hypothetical 'Were to' Conditional (If we were to..., ... / Were they to...)": "Plantea un escenario futuro hipotético con más cautela o tono estratégico ('Si llegáramos a...', 'En caso de que decidieran...').",
+    "Formal First-Conditional Inversion (Should you need..., ... / Should anything go wrong, ...)": "Reemplaza 'If' por 'Should' al inicio para dar avisos o planes de contingencia con tono pulido ('Si llegaras a necesitar...', 'Si algo saliera mal...').",
+    "Concessive Clause (Despite + -ing / In spite of + noun / Even though...)": "Expresa contraste sin usar 'but': 'despite / in spite of' ('a pesar de') van con sustantivo o -ing; 'even though' ('aunque') va con frase completa.",
+    "Strong Concession with 'Much as / Albeit' (Much as I enjoy..., ... / ..., albeit slowly)": "'Much as' significa 'por mucho que...' y 'albeit' significa 'aunque sea / si bien' para añadir un matiz breve y natural.",
+    "Fronted Adjective / Adverb Concession (Strange as it may sound, ... / Hard though it was, ...)": "Pone el adjetivo o adverbio primero para darle fuerza al contraste ('Por extraño que parezca...', 'Por duro que fuera...').",
+    "Even If vs Even Though Contrast (Even if + hypothetical / Even though + real fact)": "'Even though' habla de un hecho real ('aunque de verdad pasó'), mientras 'even if' habla de algo hipotético ('incluso si llegara a pasar').",
+    "Present Participle Clause (Realizing that..., ... / Feeling cornered, ...)": "Empieza con un verbo en -ing para unir causa o acción simultánea en una sola frase ('Al darme cuenta de que...', 'Sintiéndome...').",
+    "Past Participle Clause (Shocked by the news, ... / Left with no choice, ...)": "Empieza con un participio pasado (V3) para expresar estado o causa pasiva de forma directa ('Sorprendido por...', 'Sin otra opción...').",
+    "Perfect Participle Clause (Having + V3, ...)": "Indica que una acción terminó antes que la siguiente ('Habiendo terminado...', 'Después de haber visto...').",
+    "Absolute 'With' Clause (With everyone watching, ... / With prices soaring, ...)": "Añade una circunstancia o presión de fondo usando 'With + sustantivo + -ing/V3' ('Con todos mirando...', 'Con los precios subiendo...').",
+    "Negative Inversion (Not only... but also / Rarely do we... / Seldom have I...)": "Al empezar con una expresión negativa o restrictiva ('No solo...', 'Rara vez...'), se invierte el auxiliar como en una pregunta para dar énfasis.",
+    "Time-Link Inversion (Hardly had... when... / No sooner had... than...)": "Describe dos cosas que pasaron una pegada a la otra en cuestión de segundos ('Apenas había..., cuando...').",
+    "Restrictive Inversion (Only after... did I... / Little did I know...)": "Destaca algo que solo descubriste después ('Solo después de... me di cuenta', 'Poco sabía yo que...').",
+    "Not Until / Only Then Inversion (Not until... did... / Only then did...)": "Enfatiza que algo no ocurrió sino hasta un momento específico ('No fue sino hasta... que...', 'Solo entonces...').",
+    "Never Before / Under No Circumstances Inversion (Never before have I... / Under no circumstances should...)": "Expresa énfasis fuerte o una regla estricta ('Nunca antes había...', 'Bajo ninguna circunstancia debes...').",
+    "Inversion after 'So / Such' (So intense was... that... / Such was the chaos that...)": "Pone la intensidad al principio de la frase para sonar más expresivo ('Tan fuerte fue... que...', 'Tal era el caos que...').",
+    "Emphatic Auxiliary 'Do / Does / Did' (I did warn you... / It really does...)": "Usa 'do/does/did' en frases afirmativas para recalcar que algo SÍ es verdad ('¡Sí te advertí!', 'De verdad sí hace la diferencia').",
+    "Subjunctive Mood (insist / suggest / recommend that someone + base verb)": "Tras verbos de sugerencia o exigencia (insist, suggest, recommend, crucial), se usa el verbo en forma base sin 's' ('recomiendo que él revise').",
+    "Modal Deduction in the Past (must have / might have / couldn't have + V3)": "Sirve para deducir qué pasó según las pistas ('debe haber...', 'puede que haya...', 'no pudo haber...').",
+    "Modals of Regret & Criticism (should have / ought to have / needn't have + V3)": "Evalúa el pasado: 'should have' ('debí haber...'), 'shouldn't have' ('no debiste...') y 'needn't have' ('no hacía falta que...').",
+    "Gerund after Preposition (Instead of + -ing / Without + -ing / By + -ing)": "En inglés, todo verbo que va justo después de una preposición ('en vez de', 'sin', 'al') siempre lleva -ing, nunca infinitivo con 'to'.",
+    "Direct Contrast with 'Rather than' (Rather than + base verb / -ing)": "Compara lo que eliges frente a lo que rechazas ('En lugar de quedarme esperando, decidí...').",
+    "Wish / If Only for Past Regret (I wish I had + V3 / If only we hadn't...)": "Expresa arrepentimiento por algo del pasado ('Ojalá hubiera...', 'Si tan solo no hubiéramos...').",
+    "Wish / If Only for Annoying Habits (I wish people would... / If only he wouldn't...)": "Sirve para quejarte de una costumbre molesta de otra persona ('Ojalá la gente dejara de...', 'Si tan solo no hiciera...').",
+    "Unreal Past with 'It's (high) time' (It's high time we + Past Simple)": "Dice que ya es hora de hacer algo que se viene posponiendo ('Ya va siendo hora de que cambiemos...'). Aunque usa verbo en pasado, habla del presente.",
+    "Preference with 'Would rather / Would sooner' (I'd rather you didn't... / I'd rather have + V3)": "Expresa preferencia ('Preferiría que no...', 'Preferiría hacer X que Y', 'Preferiría haber...').",
+    "Result Clause (So + adj + that... / Such a + noun + that...)": "Conecta una causa extrema con su resultado ('Estaba tan [X] que...', 'Fue un [Y] tan grande que...').",
+    "Passive Reporting Verbs (is said to / is believed to have + V3 / seems to have + V3)": "Cuenta rumores, noticias o suposiciones sin decir quién lo dijo ('Se dice que...', 'Se cree que...', 'Parece haber...').",
+    "Passive Gerund & Passive Infinitive (avoid being caught / deserve to be heard)": "Se usa cuando el sujeto recibe la acción en vez de hacerla ('evitar ser atrapado', 'merecer ser escuchado', 'odiar ser interrumpido').",
+    "Perfect Infinitive (seems to have + V3 / would love to have + V3 / glad to have + V3)": "Combina 'to have + V3' para hablar de una acción ya completada ('parece haber olvidado', 'me habría encantado ver', 'me alegra haber...').",
+    "Causative 'Have / Get something done' (had it fixed / got my phone repaired)": "Indica que mandaste a alguien más a hacer un servicio por ti ('mandé a arreglar mi celular') o que sufriste un percance ('me robaron el pasaporte').",
+    "Non-Defining Relative Clause with 'which' (..., which completely changed my mind)": "Agrega ', which...' para comentar sobre TODA la oración anterior ('..., lo cual me hizo cambiar de opinión'). Nunca uses 'that' después de la coma.",
+    "Relative Clause with Preposition (the reason why / the extent to which / the way in which)": "Conecta ideas abstractas con precisión ('la razón por la cual', 'hasta qué punto / la medida en que', 'la forma en la que').",
+    "Double Comparative (The more..., the more... / The sooner..., the better...)": "Expresa relación proporcional ('Mientras más..., más...', 'Entre más pronto..., mejor...').",
+    "Proportional Escalation ('All the more ... because / for')": "Intensifica un adjetivo para decir 'todavía más [X] porque...' ('Fue todavía más impresionante porque...').",
+    "Future Perfect (By next month, I will have + V3)": "Habla de algo que YA estará terminado antes de una fecha futura ('Para el próximo mes, ya habré...').",
+    "Future Continuous (This time tomorrow, I'll be + -ing)": "Describe una acción que estará ocurriendo en un momento exacto del futuro ('Mañana a esta hora estaré volando...').",
+    "Future in the Past (was going to / was about to / would later realize)": "Cuenta desde el pasado algo que iba a pasar o estaba a punto de pasar ('Estaba a punto de enviar el mensaje cuando...').",
+    "Expectation vs Reality ('was supposed to / wasn't meant to')": "Contrasta lo que se suponía que debía pasar contra lo que realmente pasó ('Se suponía que iba a ahorrar tiempo, pero...').",
+    "Past Perfect Continuous (had been + -ing before something happened)": "Muestra cuánto tiempo llevaba pasando algo justo antes de que ocurriera otro evento ('Llevábamos esperando horas antes de que...').",
+    "Habits & Adaptation (used to + verb / be used to + -ing / get used to + -ing)": "Distingue tres ideas: 'used to' (solía hacer), 'be used to' (ya estar acostumbrado a) y 'get used to' (acostumbrarse poco a poco a).",
+    "Hypothetical Comparison (as if / as though + Past Simple or Past Perfect)": "Describe a alguien actuando de forma exagerada o irreal ('Actuaba como si fuera el dueño', 'Habló como si hubiera estado ahí').",
+    "Conditional Connectors (Provided that / As long as / Unless / Supposing...)": "Mejora el 'if' básico: 'provided that / as long as' (siempre y cuando), 'unless' (a menos que), 'supposing' (suponiendo que).",
+    "Concessive 'No matter / Whatever / Whoever' (No matter how hard... / Whatever happens, ...)": "Indica que el resultado no cambia sin importar qué ('No importa qué tan difícil...', 'Pase lo que pase...', 'Quien sea que...').",
+    "Whether ... or ... / Whether or not Clause": "Plantea dos opciones o muestra que algo aplica en ambos casos ('Ya sea que... o...', '... sin importar si sí o no').",
+    "Spoken Reason 'What with ... and ...' (What with the rain and the delays, ...)": "Expresión muy nativa y conversacional para sumar dos causas juntas ('Entre la lluvia y los retrasos, llegamos tarde').",
+    "Precaution & Purpose (in case / for fear of + -ing / lest)": "Explica una precaución para evitar un problema ('por si acaso...', 'por miedo a...').",
+    "Abstract Nominalization (The sudden realization that... / The sheer scale of...)": "Convierte una idea o acción en una frase nominal con peso ('El hecho de darse cuenta de repente de que...', 'La pura intensidad de...').",
+    "Future Probability Expressions (be bound to / be likely to / be on the verge of + -ing)": "Expresa qué tan seguro es algo en el futuro: 'bound to' (seguro va a pasar), 'likely to' (es probable que), 'on the verge of' (a punto de).",
+}
+
 for _g_name, _g_entry in B2_C1_GRAMMAR_CATALOG.items():
     _cue, _starter = B2_C1_GRAMMAR_PROMPT_CUES.get(_g_name, ("", ""))
     _g_entry["prompt_cue"] = _cue
     _g_entry["starter"] = _starter
+    _g_entry["explanation_es"] = B2_C1_GRAMMAR_ES_EXPLANATIONS.get(_g_name, "")
 
 B2_C1_GRAMMAR_STRUCTURES: list[str] = list(B2_C1_GRAMMAR_CATALOG.keys())
 

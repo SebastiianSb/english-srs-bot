@@ -49,7 +49,7 @@ from telegram.ext import (
     filters,
 )
 
-from ai_tutor import AITutor
+from ai_tutor import AITutor, CORE_NEW_TERM_CATEGORIES, STREET_RAW_CATEGORIES
 from charts import render_progress_chart
 from english_apis import (
     assess_pronunciation_azure,
@@ -2067,6 +2067,8 @@ async def job_prewarm_new_terms(
                 take_n = 0
             picked_from_queue = random.sample(queue_snapshot, take_n) if take_n > 0 else []
 
+        total_cats = len(STREET_RAW_CATEGORIES) if clean_mode == "street" else len(CORE_NEW_TERM_CATEGORIES)
+        assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, 3 - len(picked_from_queue)))
         result = await _call_with_async_retry(
             tutor.generate_morning_new_terms,
             existing,
@@ -2076,6 +2078,7 @@ async def job_prewarm_new_terms(
             recent_grammars=recent_grammars,
             next_review_label=next_review_label,
             connector_subtype=connector_subtype,
+            assigned_category_indices=assigned_cat_indices,
             silent=True,
         )
         if result.get("terms") and result.get("message"):
@@ -2180,6 +2183,8 @@ async def job_morning_new_terms(
                     queued_custom_terms = srs.pop_random_custom_terms(take_from_queue)
                     popped_live = True
 
+            total_cats = len(STREET_RAW_CATEGORIES) if clean_mode == "street" else len(CORE_NEW_TERM_CATEGORIES)
+            assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, 3 - len(queued_custom_terms)))
             result = await _call_with_async_retry(
                 tutor.generate_morning_new_terms,
                 existing,
@@ -2189,6 +2194,7 @@ async def job_morning_new_terms(
                 recent_grammars=recent_grammars,
                 next_review_label=next_review_label,
                 connector_subtype=connector_subtype,
+                assigned_category_indices=assigned_cat_indices,
                 silent=silent,
             )
 
@@ -2196,6 +2202,10 @@ async def job_morning_new_terms(
         message = result.get("message", "")
         if result.get("used_connector_slot"):
             srs.advance_connector_subtype(save_now=False)
+        used_cat_indices = result.get("used_category_indices") or []
+        if used_cat_indices:
+            total_cats_consume = len(STREET_RAW_CATEGORIES) if clean_mode == "street" else len(CORE_NEW_TERM_CATEGORIES)
+            srs.consume_category_indices(clean_mode, total_cats_consume, used_cat_indices, save_now=False)
         picked_grammar = str(result.get("suggested_grammar") or result.get("practice_grammar_name") or "").strip()
         if picked_grammar:
             srs.record_used_grammar(picked_grammar, save_now=False)
