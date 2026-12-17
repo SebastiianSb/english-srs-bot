@@ -171,14 +171,15 @@ CONNECTOR_DISCOURSE_SUBTYPES: dict[str, str] = {
 }
 
 STREET_RAW_CATEGORIES = [
-    "Hype, Excitement, Celebration & Pure Joy — energetic modern English expressions natives use when thrilled, celebrating a win, hyped up, or impressed (e.g., 'stoked', 'pumped', 'over the moon', 'go all out', 'hype someone up', 'crush it', 'on cloud nine', 'live it up')",
+    "Hype, Excitement, Celebration & Pure Joy — energetic modern English expressions (mixing 🟢🟢🟢 casual and sharper 🟡🟡🟡 adult spoken energy) used when thrilled, celebrating a win, hyped up, or impressed (e.g., 'stoked', 'pumped', 'over the moon', 'crush it', 'go all out', 'badass', 'hell yeah', 'holy shit', 'live it up')",
     "Chill, Cool Confidence & Staying Unfazed — authentic spoken phrases for staying calm under pressure, keeping things relaxed, or reading the vibe (e.g., 'laid-back', 'play it cool', 'roll with the punches', 'no sweat', 'unfazed', 'take it in stride', 'read the room')",
-    "Dating, Romance, Attraction & Modern Relationships — authentic modern expressions natives use for flirting, crushes, dating, relationships, chemistry, and breakups (e.g., 'hit on someone', 'hit it off', 'head over heels', 'lead someone on', 'ghost someone', 'mixed signals', 'rebound', 'vibe with')",
+    "Dating, Romance & Modern Relationships — authentic modern expressions (🟢🟢🟢 to 🟡🟡🟡) for dating, chemistry, crushes, signals, commitment, and breakups (e.g., 'hit on someone', 'hit it off', 'head over heels', 'lead someone on', 'ghost someone', 'mixed signals', 'rebound', 'vibe with', 'down bad')",
+    "Spicy Dating, Intimacy & Adult Flirting (🟡🟡🟡 / 🔴🔴🔴 Adult Slang) — authentic adult slang for attraction, flirting, hookups, and intimacy heard in modern dating, movies, and series (e.g., 'hook up with', 'make out', 'turn someone on', 'one-night stand', 'friends with benefits', 'booty call', 'get lucky', 'hot and bothered', 'have the hots for', 'horny', 'naughty') — educational adult sociolinguistic mastery with clear prudence traffic light; NEVER non-consensual content",
     "Loyalty, Praise, Respect & Real Talk — authentic street/everyday phrases for backing friends up, giving genuine respect, or speaking candidly (e.g., 'have someone's back', 'give props', 'stand-up guy', 'keep it real', 'shoot straight', 'go to bat for', 'solid move')",
     "Socializing, Nightlife, Plans & Real-Life Slang — everyday casual expressions for hanging out, spontaneous plans, gossip, and social life (e.g., 'spill the tea', 'wing it', 'pull an all-nighter', 'hit someone up', 'crash a party', 'flake out', 'click with someone')",
     "Money, Hustle, Street Smarts & Deals — sharp informal expressions for bargains, scams, spending, grinding, or knowing the game (e.g., 'rip-off', 'fork over', 'break the bank', 'score a deal', 'cut your losses', 'pay through the nose', 'street-smart')",
-    "Skepticism, Realization & Mind-Blown Moments — natural spoken expressions for doubting a claim, catching on late, or being stunned (e.g., 'not buy it', 'smell a rat', 'dawn on someone', 'catch on', 'ring a bell', 'do a double take', 'blown away')",
-    "Playful Banter, Humor, Teasing & Sarcasm — widely understood friendly ribbing, wit, roasting, and playful sarcasm with friends (e.g., 'pull someone's leg', 'take the piss', 'buzzkill', 'deadpan', 'tongue-in-cheek', 'roast someone', 'give someone a hard time')",
+    "Skepticism, Realization & Mind-Blown Moments — natural spoken expressions (🟢🟢🟢 to 🟡🟡🟡) for doubting a claim, calling out nonsense, catching on late, or being stunned (e.g., 'not buy it', 'call bullshit', 'smell a rat', 'dawn on someone', 'catch on', 'ring a bell', 'do a double take')",
+    "Playful Banter, Roasting, Teasing & Sarcasm — widely understood friendly ribbing, wit, roasting, and sharper 🟡🟡🟡 banter with close friends (e.g., 'pull someone's leg', 'take the piss', 'bust someone's balls', 'pain in the ass', 'full of crap', 'buzzkill', 'deadpan', 'roast someone')",
     "Surprise, Relief, Shock & Social Awkwardness — vivid instinctive reactions for narrow escapes, cringe moments, embarrassment, or shock (e.g., 'dodged a bullet', 'cringe', 'mortified', 'give someone the creeps', 'jaw-dropping', 'breathe a sigh of relief')",
     "Frustration, Anger & Setting Hard Boundaries — authentic raw expressions for confronting someone or setting firm limits (e.g., 'pissed off', 'call someone out', 'draw the line', 'have a bone to pick', 'fed up', 'stand your ground')",
     "Raw Profanity, Harsh Insults & Taboo Street Slang (🔴🔴🔴 Comprehension) — real-world adult profanity, blunt insults, and heated confrontation expressions heard in movies, series, and arguments so the learner understands them 100% with full prudence warnings (e.g., 'full of shit', 'fuck off', 'dickhead', 'asshole', 'bitch about', 'kiss my ass', 'go to hell', 'screwed up', 'cut the crap') — NEVER hateful slurs against protected groups",
@@ -1923,8 +1924,9 @@ class AITutor:
             "(prioritizing high-frequency, widely used modern international English across all AI-selected slots; "
             "if a slot comes from the user's personal study queue, teach it faithfully in its authentic real-world context).\n"
             "STRICT CATEGORY FIDELITY RULE: Honor EVERY assigned category faithfully — DO NOT water down, censor, or replace "
-            "'Frustration, Anger & Setting Hard Boundaries' (🟡🟡🟡) or 'Raw Profanity, Harsh Insults & Taboo Street Slang' (🔴🔴🔴) "
-            "with a mild or polite phrase when that slot is assigned (educational adult comprehension; no hateful slurs against protected groups). "
+            "'Frustration, Anger & Setting Hard Boundaries' (🟡🟡🟡), 'Spicy Dating, Intimacy & Adult Flirting' (🟡🟡🟡/🔴🔴🔴), "
+            "or 'Raw Profanity, Harsh Insults & Taboo Street Slang' (🔴🔴🔴) "
+            "with a mild or polite phrase when that slot is assigned (educational adult comprehension; no hateful slurs against protected groups or non-consensual content). "
             "Conversely, NEVER pick anger/frustration/irritation idioms for slots that do NOT explicitly assign that category!\n"
             + "\n".join(slot_lines)
         )
