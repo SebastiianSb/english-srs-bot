@@ -754,10 +754,10 @@ class AITutor:
 
         parts: list[str] = []
         if meta_lines:
-            parts.append("\n".join(meta_lines))
+            parts.append("\n\n".join(meta_lines))
         if chosen:
             ex_lines = [f"<b>{i}.</b> {html.escape(ex)}" for i, ex in enumerate(chosen, start=1)]
-            parts.append(f"💬 <b>EXAMPLES ({len(chosen)})</b>\n\n" + "\n".join(ex_lines))
+            parts.append(f"💬 <b>EXAMPLES ({len(chosen)})</b>\n\n" + "\n\n".join(ex_lines))
         return "\n\n".join(parts)
 
     @classmethod
