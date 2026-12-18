@@ -1802,6 +1802,121 @@ class AITutor:
 
     # -------------------------------------------------------------------------
     # 1. Lunes a Viernes 09:20 AM - Nuevos Términos (3 palabras, 15 min, 7 pasos)
+    _IRREGULAR_VERB_STEMS: dict[str, str] = {
+        "ran": "run", "running": "run", "drawn": "draw", "drew": "draw", "bitten": "bite", "bit": "bite",
+        "caught": "catch", "bought": "buy", "gone": "go", "went": "go", "taken": "take", "took": "take",
+        "broken": "break", "broke": "break", "given": "give", "gave": "give", "made": "make", "said": "say",
+        "told": "tell", "felt": "feel", "kept": "keep", "left": "leave", "lost": "lose", "paid": "pay",
+        "got": "get", "gotten": "get", "getting": "get", "blown": "blow", "blew": "blow", "thrown": "throw",
+        "threw": "throw", "fallen": "fall", "fell": "fall", "driven": "drive", "drove": "drive",
+        "spoken": "speak", "spoke": "speak", "seen": "see", "saw": "see", "came": "come", "found": "find",
+        "heard": "hear", "held": "hold", "stood": "stand", "brought": "bring", "thought": "think",
+        "worn": "wear", "wore": "wear", "torn": "tear", "tore": "tear", "won": "win", "hung": "hang",
+        "stuck": "stick", "struck": "strike", "burnt": "burn", "learnt": "learn", "spent": "spend",
+        "sent": "send", "built": "build", "bent": "bend", "dug": "dig", "led": "lead", "fed": "feed",
+        "met": "meet", "shot": "shoot", "slept": "sleep", "swept": "sweep", "woken": "wake", "woke": "wake",
+        "written": "write", "wrote": "write", "ridden": "ride", "rode": "ride", "risen": "rise",
+        "rose": "rise", "shaken": "shake", "shook": "shake", "sunk": "sink", "sank": "sink",
+        "swung": "swing", "flew": "fly", "flown": "fly", "knew": "know", "known": "know", "grew": "grow",
+        "grown": "grow", "chose": "choose", "chosen": "choose", "stole": "steal", "stolen": "steal",
+        "hid": "hide", "hidden": "hide", "forgave": "forgive", "forgiven": "forgive", "forgot": "forget",
+        "forgotten": "forget", "dropp": "drop", "dropped": "drop", "dropping": "drop", "stopped": "stop",
+        "stopping": "stop", "cutting": "cut", "hitting": "hit", "putting": "put", "setting": "set",
+        "letting": "let", "sitting": "sit", "sat": "sit",
+    }
+    _TERM_PLACEHOLDERS: set[str] = {
+        "someone", "somebody", "something", "oneself", "yourself", "myself", "himself", "herself",
+        "themselves", "ourselves", "one", "ones", "sb", "sth", "your", "my", "his", "her", "their", "our",
+    }
+    _TRAILING_OPTIONAL_PREPS: set[str] = {
+        "at", "on", "in", "to", "of", "for", "with", "from", "about", "into", "over", "by", "onto", "upon", "around",
+    }
+
+    @classmethod
+    def _light_stem_token(cls, token: str) -> str:
+        t = re.sub(r"[^a-z0-9]", "", token.lower())
+        if not t:
+            return ""
+        if t in cls._IRREGULAR_VERB_STEMS:
+            return cls._IRREGULAR_VERB_STEMS[t]
+        if len(t) > 5 and t.endswith("ing"):
+            base = t[:-3]
+            if len(base) >= 3 and base[-1] == base[-2] and base[-1] not in "lsz":
+                base = base[:-1]
+            return base
+        if len(t) > 4 and t.endswith("ied"):
+            return t[:-3] + "y"
+        if len(t) > 4 and t.endswith("ed"):
+            base = t[:-2]
+            if len(base) >= 3 and base[-1] == base[-2] and base[-1] not in "lsz":
+                base = base[:-1]
+            return base
+        if len(t) > 4 and t.endswith("ies"):
+            return t[:-3] + "y"
+        if len(t) > 4 and t.endswith(("ches", "shes", "xes", "zes", "ses")):
+            return t[:-2]
+        if len(t) > 3 and t.endswith("s") and not t.endswith(("ss", "us", "is")):
+            t = t[:-1]
+        if len(t) > 3 and t.endswith("e") and not t.endswith(("ee", "ye", "oe")):
+            return t[:-1]
+        return t
+
+    @classmethod
+    def _canonical_term_tokens(cls, term: str) -> tuple[str, ...]:
+        raw = str(term or "").lower().replace("’", "'").replace("'", " ")
+        raw = re.sub(r"[^a-z0-9\s]", " ", raw)
+        raw_tokens = [tok for tok in raw.split() if tok and tok not in cls._TERM_PLACEHOLDERS]
+        # Quitar preposición final opcional solo si quedan >= 2 palabras (evita confundir 'put off' con 'put on')
+        while len(raw_tokens) >= 3 and raw_tokens[-1] in cls._TRAILING_OPTIONAL_PREPS:
+            raw_tokens.pop()
+        return tuple(cls._light_stem_token(tok) for tok in raw_tokens if cls._light_stem_token(tok))
+
+    @classmethod
+    def _is_term_duplicate_variant(cls, candidate: str, existing: str) -> bool:
+        c_raw = " ".join(str(candidate or "").lower().split())
+        e_raw = " ".join(str(existing or "").lower().split())
+        if not c_raw or not e_raw:
+            return False
+        if c_raw == e_raw:
+            return True
+        ct = cls._canonical_term_tokens(c_raw)
+        et = cls._canonical_term_tokens(e_raw)
+        if not ct or not et:
+            return False
+        if ct == et:
+            return True
+        # Para expresiones largas (>= 3 tokens), detectar si una es prefijo/extensión de la otra (ej. 'draw the line' vs 'draw the line at')
+        if len(ct) >= 3 and len(et) >= 3:
+            shorter, longer = (ct, et) if len(ct) <= len(et) else (et, ct)
+            if longer[: len(shorter)] == shorter:
+                return True
+        return False
+
+    @classmethod
+    def _find_duplicate_term(cls, candidate: str, existing_terms: list[str]) -> str | None:
+        for ex in existing_terms:
+            if cls._is_term_duplicate_variant(candidate, ex):
+                return ex
+        return None
+
+    @classmethod
+    def _strip_known_examples_from_category(cls, cat_desc: str, existing_terms: list[str]) -> str:
+        """Elimina dinámicamente de '(e.g., ...)' cualquier ejemplo que el usuario ya conozca para que la IA no lo copie."""
+        if not cat_desc or not existing_terms:
+            return cat_desc
+
+        def _repl(match: re.Match) -> str:
+            inner = match.group(1)
+            quoted = re.findall(r"'([^']+)'", inner)
+            if not quoted:
+                return match.group(0)
+            fresh = [q for q in quoted if not cls._find_duplicate_term(q, existing_terms)]
+            if not fresh:
+                return "(pick any fresh authentic expression fitting this category)"
+            return "(e.g., " + ", ".join(f"'{q}'" for q in fresh) + ")"
+
+        return re.sub(r"\(e\.g\.,\s*([^)]+)\)", _repl, cat_desc)
+
     # -------------------------------------------------------------------------
     def generate_morning_new_terms(
         self,
@@ -1821,11 +1936,11 @@ class AITutor:
         Opción A para Conectores/Marcadores: en ~40% de las sesiones estándar (y máximo 1 slot por sesión),
         asigna 1 espacio rotativo entre Sentence Starter -> Linking/Transition Word -> Discourse Marker (B2-C1),
         dejando los demás slots para vocabulario sustantivo.
-        Si `mode="street"`, dedica los 3 espacios exclusivamente a expresiones reales de enojo,
-        citas/romance, banter/insultos coloquiales y reacciones viscerales con semáforo de prudencia.
+        Si `mode="street"`, dedica los 3 espacios exclusivamente a expresiones reales de /street con semáforo de prudencia.
         """
         clean_mode = "street" if str(mode or "").strip().lower() in ("street", "raw") else "standard"
-        excluded_str = ", ".join(existing_terms[-120:]) if existing_terms else "None yet"
+        all_existing = sorted({str(t).strip() for t in (existing_terms or []) if str(t).strip()}, key=str.lower)
+        excluded_str = ", ".join(all_existing) if all_existing else "None yet"
         custom_list = (
             []
             if clean_mode == "street"
@@ -1916,13 +2031,17 @@ class AITutor:
                     f'- TERM {s_idx} MUST BE from the user\'s personal study queue: "{slot["value"]}".'
                 )
             else:
+                cleaned_cat = self._strip_known_examples_from_category(slot["value"], all_existing)
                 slot_lines.append(
-                    f"- TERM {s_idx} MUST BE a fresh, genuinely useful, HIGH-FREQUENCY modern **GENERALIZED INTERNATIONAL ENGLISH** item from this category: **{slot['value']}** (NOT in [{excluded_str}] — NEVER pick obscure archaic, medieval, or hyper-niche literary words)."
+                    f"- TERM {s_idx} MUST BE a fresh, genuinely useful, HIGH-FREQUENCY modern **GENERALIZED INTERNATIONAL ENGLISH** item from this category: **{cleaned_cat}** (NEVER pick obscure archaic, medieval, or hyper-niche literary words; treat `(e.g., ...)` ONLY as vibe inspiration — prefer a fresh expression not listed there!)."
                 )
         selection_instruction = (
             "Generate EXACTLY 3 terms following these randomized slot assignments "
             "(prioritizing high-frequency, widely used modern international English across all AI-selected slots; "
             "if a slot comes from the user's personal study queue, teach it faithfully in its authentic real-world context).\n"
+            f"COMPLETE EXCLUSION LIST — DO NOT REPEAT ANY OF THESE {len(all_existing)} TERMS, NOR ANY CONJUGATION, TENSE, PLURAL, OR PREPOSITION VARIANT "
+            f"(e.g., if 'dodge a bullet' is listed, do NOT output 'dodged a bullet'; if 'draw the line at' is listed, do NOT output 'draw the line'):\n"
+            f"[{excluded_str}]\n"
             "STRICT CATEGORY FIDELITY RULE: Honor EVERY assigned category faithfully — DO NOT water down, censor, or replace "
             "'Frustration, Anger & Setting Hard Boundaries' (🟡🟡🟡), 'Spicy Dating, Intimacy & Adult Flirting' (🟡🟡🟡/🔴🔴🔴), "
             "or 'Raw Profanity, Harsh Insults & Taboo Street Slang' (🔴🔴🔴) "
@@ -1999,8 +2118,46 @@ Fill the structured JSON accurately for all 3 terms:
 - `step1_topic_context`: **SIMPLE & TERM-FIRST!** Keep it short and clear from TERM 1's authentic `primary_context` (ONLY use `{step1_life_topic}` lightly if TERM 1 is general-purpose). Format: `<b>[Short Clear Context for TERM 1] (Primary Context)</b>` — NO heavy worldbuilding!
 - `step1_challenge_prompt`: a **SUPER SIMPLE, 1-LINE, EASY-TO-ANSWER** Step 1 challenge for TERM 1 following `{step1_archetype}` so the user can reply effortlessly in **1 natural sentence** in 10 seconds (NO complicated plot or dramatic scene to invent! Feel free to end with `(or write any simple sentence of your own!)` — if TERM 1 is a 🔴 taboo/insult, ask for 1 quick reaction or quote safely).
 """
-        raw = self._call_gemini(prompt, response_schema=MORNING_TERMS_SCHEMA)
-        parsed = self._extract_json(raw)
+        custom_lower_set = {w.lower() for w in custom_list}
+        parsed: dict[str, Any] = {}
+        rejected_notes: list[str] = []
+        for attempt in range(3):
+            attempt_prompt = prompt
+            if rejected_notes:
+                attempt_prompt += (
+                    "\n\nCRITICAL RETRY — YOUR PREVIOUS OUTPUT CONTAINED DUPLICATES OR VARIANTS OF ALREADY-KNOWN TERMS! "
+                    "REPLACE THOSE WITH 100% BRAND-NEW EXPRESSIONS:\n- "
+                    + "\n- ".join(rejected_notes)
+                )
+            raw = self._call_gemini(attempt_prompt, response_schema=MORNING_TERMS_SCHEMA)
+            parsed = self._extract_json(raw)
+            terms_out = parsed.get("terms", []) if isinstance(parsed, dict) else []
+            conflicts: list[str] = []
+            seen_in_batch: list[str] = []
+            for item in terms_out:
+                if not isinstance(item, dict):
+                    continue
+                cand = str(item.get("term") or "").strip()
+                if not cand:
+                    continue
+                if cand.lower() in custom_lower_set or any(
+                    self._is_term_duplicate_variant(cand, cw) for cw in custom_list
+                ):
+                    seen_in_batch.append(cand)
+                    continue
+                dup = self._find_duplicate_term(cand, all_existing)
+                if dup:
+                    conflicts.append(f"REJECTED '{cand}' (already studied as '{dup}')")
+                    continue
+                batch_dup = self._find_duplicate_term(cand, seen_in_batch)
+                if batch_dup:
+                    conflicts.append(f"REJECTED '{cand}' (duplicates '{batch_dup}' in this same batch)")
+                    continue
+                seen_in_batch.append(cand)
+            if not conflicts:
+                break
+            logger.warning("Intento %d/3 de generate_morning_new_terms tuvo duplicados/variantes: %s", attempt + 1, conflicts)
+            rejected_notes.extend(conflicts)
         for item in parsed.get("terms", []) if isinstance(parsed, dict) else []:
             if isinstance(item, dict) and not item.get("context"):
                 p_ctx = str(item.get("primary_context", "")).strip()
