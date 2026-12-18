@@ -178,9 +178,8 @@ def _build_schedule_overview() -> dict[str, Any]:
                 {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
                 {"time": "02:00 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
                 {"time": "03:10 PM", "cmd": "/review", "label": "Afternoon FSRS Review", "note": "4 steps • Retrieval-First"},
-                {"time": "06:00 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
                 {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays • Multi-select to reinforce"},
-                {"time": "09:15 PM", "cmd": "/review", "label": "Nightly Spaced Review", "note": "4 steps • Retrieval-First"},
+                {"time": "08:40 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
             ],
         },
         {
@@ -6710,7 +6709,7 @@ async def post_init(application: Application) -> None:
     # HUNT YOUR OWN BUG (Miércoles 07:40 PM — Delayed Self-Correction con tus propios errores reales)
     scheduler.add_job(
         job_bug_hunt,
-        CronTrigger(day_of_week="wed", hour=18, minute=0, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="wed", hour=20, minute=40, timezone=BOGOTA_TZ),
         kwargs={"schedule_mode": "weekday"},
         args=[application],
         id="weekday_bug_hunt",
@@ -6724,13 +6723,14 @@ async def post_init(application: Application) -> None:
         id="friday_hard_terms_checkin",
         replace_existing=True,
     )
-    scheduler.add_job(
-        job_nightly_review,
-        CronTrigger(day_of_week="mon-fri", hour=21, minute=15, timezone=BOGOTA_TZ),
-        args=[application],
-        id="nightly_review",
-        replace_existing=True,
-    )
+    # PAUSADO en semana (sigue disponible manualmente con /review):
+    # scheduler.add_job(
+    #     job_nightly_review,
+    #     CronTrigger(day_of_week="mon-fri", hour=21, minute=15, timezone=BOGOTA_TZ),
+    #     args=[application],
+    #     id="nightly_review",
+    #     replace_existing=True,
+    # )
 
     # SÁBADOS, DOMINGOS Y FESTIVOS EN COLOMBIA (Modo Flexible: prioriza /flash y /street)
     scheduler.add_job(
