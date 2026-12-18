@@ -1461,27 +1461,58 @@ class SRSManager:
         srs_updates_plain: list[str] = []
         srs_updates_html: list[str] = []
         if term_known:
-            updated_rec = self.update_term_review(
-                target_term,
-                passed=is_correct,
-                is_intraday=True,
-                rating=3 if is_correct else 1,
-                save_now=False,
-            )
-            if updated_rec:
-                updated_rec["quiz_attempts"] = int(updated_rec.get("quiz_attempts", 0)) + 1
-                if not is_correct:
-                    updated_rec["quiz_fails"] = int(updated_rec.get("quiz_fails", 0)) + 1
-                old_i = updated_rec.get("old_interval_days", 1)
-                new_i = updated_rec.get("interval_days", 1)
-                next_d = updated_rec.get("next_review_date", "")
-                next_pretty = self.format_review_date_en(next_d)
-                term_upper = updated_rec["term"].upper()
-                leech_tag = " ⚠️Leech" if updated_rec.get("is_leech") else ""
-                if is_correct:
-                    srs_updates_plain.append(f"• {term_upper}: {old_i}d -> {new_i}d (Next: {next_pretty}){leech_tag}")
-                    srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: <code>{old_i}d</code> ➔ <code>{new_i}d</code> (Next: <code>{next_pretty}</code>){leech_tag}")
+            matched_key = target_term.lower()
+            if matched_key not in terms_map:
+                for k in terms_map:
+                    if k in matched_key or matched_key in k:
+                        matched_key = k
+                        break
+            rec = terms_map.get(matched_key)
+            if is_correct and isinstance(rec, dict):
+                # En /quiz (reconocimiento A-D), acertar NUNCA empuja el término a fechas lejanas
+                # ni penaliza con lapses/leech: si vencía hoy, lo deja a +1d esperando un /review real;
+                # si aún no vencía, conserva su fecha y estabilidad intactas.
+                self._ensure_fsrs_fields(rec)
+                today = datetime.now(BOGOTA_TZ).date()
+                today_str = today.strftime("%Y-%m-%d")
+                old_i = int(rec.get("interval_days", 1))
+                cur_next = str(rec.get("next_review_date") or today_str)
+                rec["quiz_attempts"] = int(rec.get("quiz_attempts", 0)) + 1
+                rec["success_count"] = int(rec.get("success_count", 0)) + 1
+                rec["weakness_streak"] = max(0, int(rec.get("weakness_streak", 0)) - 1)
+                rec["quiz_fails"] = max(0, int(rec.get("quiz_fails", 0)) - 1)
+                rec["last_reviewed"] = today_str
+                term_upper = rec["term"].upper()
+                leech_tag = " ⚠️Leech" if rec.get("is_leech") else ""
+                if cur_next <= today_str:
+                    tomorrow_str = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+                    rec["next_review_date"] = tomorrow_str
+                    rec["interval_days"] = 1
+                    rec["old_interval_days"] = old_i
+                    next_pretty = self.format_review_date_en(tomorrow_str)
+                    srs_updates_plain.append(f"• {term_upper}: {old_i}d -> 1d (Next: {next_pretty} · Quiz cap){leech_tag}")
+                    srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: <code>{old_i}d</code> ➔ <code>1d</code> (Next: <code>{next_pretty}</code> · pending /review){leech_tag}")
                 else:
+                    next_pretty = self.format_review_date_en(cur_next)
+                    srs_updates_plain.append(f"• {term_upper}: kept {old_i}d (Next: {next_pretty} · Quiz){leech_tag}")
+                    srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: kept <code>{old_i}d</code> (Next: <code>{next_pretty}</code>){leech_tag}")
+                self.record_daily_activity("reviews", count=1, save_now=False)
+            else:
+                updated_rec = self.update_term_review(
+                    target_term,
+                    passed=False,
+                    is_intraday=True,
+                    rating=1,
+                    save_now=False,
+                )
+                if updated_rec:
+                    updated_rec["quiz_attempts"] = int(updated_rec.get("quiz_attempts", 0)) + 1
+                    updated_rec["quiz_fails"] = int(updated_rec.get("quiz_fails", 0)) + 1
+                    new_i = updated_rec.get("interval_days", 1)
+                    next_d = updated_rec.get("next_review_date", "")
+                    next_pretty = self.format_review_date_en(next_d)
+                    term_upper = updated_rec["term"].upper()
+                    leech_tag = " ⚠️Leech" if updated_rec.get("is_leech") else ""
                     srs_updates_plain.append(f"• {term_upper}: short cycle {new_i}d (Next: {next_pretty}) 🎯Reinforce{leech_tag}")
                     srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: short cycle <code>{new_i}d</code> (Next: <code>{next_pretty}</code>) 🎯Reinforce{leech_tag}")
         self.record_daily_activity("quizzes", count=1, save_now=False)
