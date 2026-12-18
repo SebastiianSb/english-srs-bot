@@ -1,9 +1,8 @@
 """
-Bot Autónomo de Telegram para Práctica Espaciada (SRS) de Inglés C1.
-- Diseño limpio y minimalista con NEGRITAS y MAYÚSCULAS.
-- Sesiones interactivas de repaso en 5 pasos (2 rondas por término + síntesis final) y Daily Vocabulary en 7 pasos.
-- Cola progresiva de palabras del usuario (/add desde el menú) combinada con palabras de la IA.
-- Detección de festivos en Colombia y pausas inteligentes anti-acumulación.
+Bot Autónomo de Telegram + Servidor Desktop/Widget para Práctica Espaciada (SRS/FSRS) de Inglés C1.
+- FSRS multi-paso (7 pasos en /new y /street, 4 pasos Retrieval-First en /review y /check, 3 pasos en consolidación).
+- Ejercicios de producción oral y auditiva (/read, /listen, /shadow, /link, /fluent, /debate, /bugs, /write).
+- Cola progresiva (/add, /topic, /grammar), check-in /hard y detección automática de festivos en Colombia.
 """
 
 from __future__ import annotations
@@ -42,10 +41,12 @@ from telegram import (
 )
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -171,14 +172,13 @@ def _build_schedule_overview() -> dict[str, Any]:
             "subtitle": "Auto-skips Colombian public holidays",
             "active_today": not consolidation,
             "items": [
-                {"time": "07:00 AM", "cmd": "/quiz", "label": "Daily Contextual Vocab Quiz", "note": "Daily • 10 MCQs (A–D)"},
                 {"time": "08:00 AM", "cmd": "/review", "label": "Early Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
                 {"time": "09:00 AM", "cmd": "/new · /street", "label": "Daily C1 (Mon/Wed/Fri) · Street (Tue/Thu)", "note": "3 terms • 7 steps • random category"},
                 {"time": "10:20 AM", "cmd": "/read", "label": "Morning Context Reading", "note": "Article + HVPT Audio + Quiz"},
                 {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
                 {"time": "02:00 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
                 {"time": "03:10 PM", "cmd": "/review", "label": "Afternoon FSRS Review", "note": "4 steps • Retrieval-First"},
-                {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays • Multi-select to reinforce"},
+                {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays (non-holiday) • Multi-select to reinforce"},
                 {"time": "08:40 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
             ],
         },
@@ -189,12 +189,12 @@ def _build_schedule_overview() -> dict[str, Any]:
             "active_today": consolidation,
             "items": [
                 {"time": "08:30 AM", "cmd": "/rewrite", "label": "Morning Sentence Upgrade", "note": "3 steps"},
-                {"time": "10:15 AM", "cmd": "/shadow", "label": "Weekend Shadowing Drill", "note": "Saturdays only"},
+                {"time": "10:15 AM (Sat)", "cmd": "/shadow", "label": "Weekend Shadowing Drill", "note": "Saturdays only • Azure Phoneme Score"},
                 {"time": "11:00 AM", "cmd": "/flash", "label": "Lightning Flashcards", "note": "5 quick FSRS cards · 60s"},
                 {"time": "02:00 PM", "cmd": "/mix", "label": "Afternoon Adaptive Mix Quiz", "note": "10 varied MCQs (A–D)"},
-                {"time": "04:00 PM", "cmd": "/street · /new", "label": "Street (Sat) · Daily C1 (Sun)", "note": "3 terms • 7 steps • random category"},
+                {"time": "04:00 PM", "cmd": "/street · /new", "label": "Daily C1 (Sun & Mon/Wed/Fri hol.) · Street (Sat & Tue/Thu hol.)", "note": "3 terms • 7 steps • random category"},
                 {"time": "05:00 PM", "cmd": "/link", "label": "Connected Speech Lab", "note": "Natural speed linking"},
-                {"time": "07:00 PM", "cmd": "/write", "label": "Weekly Writing Challenge", "note": "Sundays only · 4 general topics"},
+                {"time": "07:00 PM (Sun)", "cmd": "/write", "label": "Weekly Writing Challenge", "note": "Sundays only · 4 general topics"},
                 {"time": "09:30 PM", "cmd": "/production", "label": "Nightly Active Recall", "note": "3 steps"},
             ],
         },
@@ -351,14 +351,17 @@ def get_challenge_keyboard(active_challenge: dict[str, Any] | None = None) -> In
     """Botonera inferior limpia debajo de cada paso activo en Telegram (incluye Peek Card en Retrieval-First)."""
     active = active_challenge if active_challenge is not None else srs.get_active_challenge()
     has_hidden_card = False
+    tot_steps = 1
     if isinstance(active, dict):
-        step_k = str(int(active.get("step", 1)))
+        step_k = str(int(active.get("step", 1) or 1))
+        tot_steps = int(active.get("total_steps", 1) or 1)
         has_hidden_card = bool((active.get("hidden_cards") or {}).get(step_k))
     top_row = [
         InlineKeyboardButton("💡 Hint", callback_data="action_hint"),
         InlineKeyboardButton("🔊 Pronounce", callback_data="action_pronounce"),
-        InlineKeyboardButton("⏭️ Next", callback_data="action_skip"),
     ]
+    if tot_steps > 1:
+        top_row.append(InlineKeyboardButton("⏭️ Next", callback_data="action_skip"))
     rows = [top_row]
     if has_hidden_card:
         rows.append(
@@ -419,7 +422,7 @@ def _clean_block_to_plain(raw_fragment: str, spoilers: list[dict[str, str]]) -> 
     )
 
     def _collect_quote(match: re.Match[str]) -> str:
-        inner = html.unescape(html.unescape(match.group(1)))
+        inner = html.unescape(match.group(1))
         inner = re.sub(r"<[^>]+>", "", inner).strip()
         cleaned = re.sub(r"\n{3,}", "\n\n", inner).strip()
         if cleaned:
@@ -448,7 +451,7 @@ def _clean_block_to_plain(raw_fragment: str, spoilers: list[dict[str, str]]) -> 
                 raw_lines = raw_lines[1:]
 
     body = "\n".join(raw_lines)
-    body = html.unescape(html.unescape(body))
+    body = html.unescape(body)
     body = re.sub(r"<[^>]+>", "", body)
     # Limpiar líneas decorativas ASCII tipo ──── o ----
     body_clean_lines = [
@@ -590,6 +593,13 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
         target_terms = list(active.get("target_terms", []))
         has_audio = bool(active.get("reference_text")) or bool(target_terms)
         audio_kind = "challenge" if active.get("reference_text") else ("pronounce" if target_terms else "")
+        awaiting_final = bool(active.get("awaiting_final_choice", False))
+        final_choice_text = (
+            _html_to_desktop_sections(_build_final_step_choice_prompt(target_terms))["text"]
+            if awaiting_final
+            else ""
+        )
+        has_hidden_card = bool((active.get("hidden_cards") or {}).get(str(step)))
         active_payload = {
             "session_type": session_type,
             "session_title": _DESKTOP_SESSION_TITLES.get(session_type, "Practice Session"),
@@ -602,6 +612,9 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
             "has_audio": has_audio,
             "audio_kind": audio_kind,
             "focus_rule": active.get("focus_rule", ""),
+            "awaiting_final_choice": awaiting_final,
+            "final_choice_text": final_choice_text,
+            "has_hidden_card": has_hidden_card,
         }
 
     reading_raw = feed.get("reading")
@@ -829,6 +842,10 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
     }
 
 
+async def _build_desktop_state_async(brief: bool = False) -> dict[str, Any]:
+    return _build_desktop_state(brief=brief)
+
+
 def _run_on_main_loop(coro, timeout: float = 90.0) -> Any:
     if MAIN_EVENT_LOOP is None or MAIN_EVENT_LOOP.is_closed():
         return asyncio.run(coro)
@@ -849,12 +866,14 @@ async def _dispatch_desktop_start(command: str) -> dict[str, Any]:
         await job_nightly_review(app_ref, TELEGRAM_CHAT_ID, from_backlog_pause=True, silent=True)
     elif cmd == "rewrite":
         await job_weekend_rewrite(app_ref, TELEGRAM_CHAT_ID, silent=True)
-    elif cmd in ("quiz", "preps"):
+    elif cmd == "quiz":
         await job_vocab_quiz(app_ref, TELEGRAM_CHAT_ID, silent=True, quiz_mode="quiz")
-    elif cmd == "mix":
+    elif cmd in ("mix", "preps"):
         await job_vocab_quiz(app_ref, TELEGRAM_CHAT_ID, silent=True, quiz_mode="mix")
     elif cmd == "weak":
         await job_vocab_quiz(app_ref, TELEGRAM_CHAT_ID, silent=True, quiz_mode="weak")
+    elif cmd in ("hard", "checkin"):
+        await job_friday_hard_terms_checkin(app_ref, TELEGRAM_CHAT_ID, silent=True)
     elif cmd in ("flash", "cards"):
         srs.start_flash_session(limit=5)
     elif cmd == "production":
@@ -907,13 +926,12 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
         )
         result_note = _html_to_desktop_sections(hint_html)["text"]
     elif action == "finish":
-        srs.clear_active_challenge()
+        session_t = str(active.get("session_type", "")) if isinstance(active, dict) else ""
+        tot_steps = int(active.get("total_steps", 0) or 0) if isinstance(active, dict) else 0
+        s_label = _DESKTOP_SESSION_TITLES.get(session_t, "PRACTICE SESSION").upper()
+        srs.clear_active_challenge(save_now=False)
         streak_days = srs.update_daily_streak()
-        comp_html = (
-            "🏁 <b>SESSION COMPLETED</b>\n\n"
-            f"🔥 <b>DAILY STREAK:</b> <b>{streak_days} DAY(S)</b>\n\n"
-            "Great work! Progress saved silently to FSRS &amp; GitHub Gist."
-        )
+        comp_html = _build_workout_completed_html(s_label, streak_days, total_steps=tot_steps)
         srs.append_desktop_chat(
             role="bot",
             kind="summary",
@@ -930,9 +948,49 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
                 "completed": True,
                 "completion_html": comp_html,
             },
+            save_now=False,
+        )
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        result_note = _html_to_desktop_sections(comp_html)["text"]
+    elif action == "final_continue":
+        if not active or not active.get("awaiting_final_choice"):
+            raise ValueError("Step 7 confirmation is not pending.")
+        pending_prompt, _ = _activate_pending_final_step()
+        srs.append_desktop_chat(
+            role="bot",
+            kind="challenge",
+            title="Step 7 of 7 — Combined Challenge",
+            html=pending_prompt,
+            step=int(srs.get_active_challenge().get("step", 7) if srs.get_active_challenge() else 7),
+            total_steps=int(srs.get_active_challenge().get("total_steps", 7) if srs.get_active_challenge() else 7),
+            save_now=False,
+        )
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        result_note = "Step 7 combined challenge started."
+    elif action == "final_finish":
+        if not active or not active.get("awaiting_final_choice"):
+            raise ValueError("No pending Step 6 checkpoint to finish.")
+        comp_html, _ = _complete_step6_checkpoint_state()
+        await asyncio.to_thread(srs.flush_cloud)
+        result_note = _html_to_desktop_sections(comp_html)["text"]
+    elif action == "peek_card":
+        if not active:
+            raise ValueError("No active review session right now.")
+        step_k = str(int(active.get("step", 1) or 1))
+        card_html = str((active.get("hidden_cards") or {}).get(step_k) or "").strip()
+        if not card_html:
+            raise ValueError("No hidden reference card for this step.")
+        peek_html = f"👁️ <b>REFERENCE CARD (PEEK)</b>\n\n{card_html}"
+        srs.append_desktop_chat(
+            role="bot",
+            kind="hint",
+            title="Reference Card",
+            html=peek_html,
             save_now=True,
         )
-        result_note = _html_to_desktop_sections(comp_html)["text"]
+        result_note = _html_to_desktop_sections(peek_html)["text"]
     elif action == "show_article":
         revealed = srs.reveal_desktop_reading()
         if not revealed:
@@ -1037,15 +1095,21 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
         if not matches:
             result_note = f"No term matching '{raw_val}' found in your bank."
         else:
-            card_html = _format_lookup_card_html(matches[0])
+            rec = dict(matches[0])
+            term_str = str(rec.get("term", raw_val)).strip()
+            if not rec.get("pronunciation") and term_str and " " not in term_str:
+                ext_ipa = await asyncio.to_thread(lookup_dictionary_word, term_str)
+                if ext_ipa.get("ipa"):
+                    rec["pronunciation"] = ext_ipa["ipa"]
+            card_html = _format_lookup_card_html(rec)
             srs.append_desktop_chat(
                 role="bot",
                 kind="feedback",
-                title=f"Lookup: {matches[0].get('term', raw_val)}",
+                title=f"Lookup: {rec.get('term', raw_val)}",
                 html=card_html,
                 save_now=True,
             )
-            result_note = f"Found {matches[0].get('term', raw_val)}."
+            result_note = f"Found {rec.get('term', raw_val)}."
     elif action == "status":
         srs.load()
         result_note = "Bot status and schedule refreshed."
@@ -1140,12 +1204,14 @@ async def _synthesize_desktop_audio(kind: str, term: str = "") -> bytes:
 class _HealthHandler(http.server.BaseHTTPRequestHandler):
     def _is_authorized(self, qs: dict[str, list[str]]) -> bool:
         if not WIDGET_TOKEN:
-            return True
+            return False
         req_token = (qs.get("token", [""])[0] or self.headers.get("X-Widget-Token", "")).strip()
-        return hmac.compare_digest(req_token, WIDGET_TOKEN)
+        if not req_token:
+            return False
+        return hmac.compare_digest(req_token.encode("utf-8"), WIDGET_TOKEN.encode("utf-8"))
 
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Widget-Token")
 
@@ -1183,7 +1249,11 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if path == "/status":
-            srs.load()
+            if not self._is_authorized(qs):
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+            if (qs.get("refresh", [""])[0]).lower() in ("1", "true", "yes"):
+                srs.load()
             stats = srs.get_stats_summary()
             payload = {
                 "ok": True,
@@ -1243,7 +1313,7 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
                 if brief:
                     payload = _build_desktop_state(brief=True)
                 else:
-                    payload = _run_on_main_loop(asyncio.sleep(0, result=_build_desktop_state(brief=False)), timeout=15.0)
+                    payload = _run_on_main_loop(_build_desktop_state_async(brief=False), timeout=15.0)
                 self._send_json(200, payload)
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
@@ -1276,7 +1346,7 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
                 stats = srs.get_stats_summary()
                 png_bytes = render_progress_chart(
                     stats,
-                    list(srs.data.get("terms", {}).values()),
+                    srs.get_terms_snapshot(),
                     srs.data.get("skill_tracker"),
                     activity_14d=srs.get_activity_last_n_days(14),
                 )
@@ -1323,10 +1393,31 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
                 if user_text is not None:
                     user_text = str(user_text).strip() or None
                 audio_b64 = body.get("audio_b64")
-                audio_bytes = base64.b64decode(audio_b64) if audio_b64 else None
+                audio_bytes = None
+                if audio_b64:
+                    if not isinstance(audio_b64, str):
+                        self._send_json(400, {"ok": False, "error": "Invalid audio_b64 type"})
+                        return
+                    try:
+                        audio_bytes = base64.b64decode(audio_b64, validate=True)
+                    except Exception:
+                        self._send_json(400, {"ok": False, "error": "Invalid base64 audio_b64 payload"})
+                        return
                 voice_duration = int(body.get("duration", 0) or 0)
                 if not user_text and not audio_bytes:
                     self._send_json(400, {"ok": False, "error": "Provide text or audio_b64"})
+                    return
+                active_now = _run_on_main_loop(asyncio.to_thread(srs.get_active_challenge), timeout=15.0)
+                if active_now and active_now.get("awaiting_final_choice") and user_text:
+                    clean_reply = re.sub(r"[^\wáéíóúüñ\s]", "", user_text.strip().lower()).strip()
+                    yes_tokens = {"si", "sí", "yes", "y", "ok", "dale", "vamos", "claro", "continue", "continuar", "seguir", "step 7", "paso 7", "7", "go"}
+                    no_tokens = {"no", "n", "finish", "finalizar", "terminar", "done", "stop", "listo", "hasta ahi", "hasta ahí", "aqui", "aquí", "end"}
+                    if clean_reply in yes_tokens:
+                        _run_on_main_loop(_dispatch_desktop_action({"action": "final_continue"}), timeout=30.0)
+                    elif clean_reply in no_tokens:
+                        _run_on_main_loop(_dispatch_desktop_action({"action": "final_finish"}), timeout=30.0)
+                    payload = _run_on_main_loop(_build_desktop_state_async(brief=False), timeout=15.0)
+                    self._send_json(200, payload)
                     return
                 _run_on_main_loop(
                     _evaluate_and_save_practice(
@@ -1336,7 +1427,7 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
                     ),
                     timeout=90.0,
                 )
-                payload = _run_on_main_loop(asyncio.sleep(0, result=_build_desktop_state(brief=False)), timeout=15.0)
+                payload = _run_on_main_loop(_build_desktop_state_async(brief=False), timeout=15.0)
                 self._send_json(200, payload)
                 return
 
@@ -1375,34 +1466,85 @@ _ALLOWED_TAG_RE = re.compile(
 )
 
 
-def _balance_html_tags(html: str) -> str:
+_HTML_TAGS_TO_STRIP: set[str] = {
+    "p",
+    "br",
+    "div",
+    "span",
+    "strong",
+    "em",
+    "del",
+    "ins",
+    "sub",
+    "sup",
+    "small",
+    "mark",
+    "a",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "footer",
+    "section",
+    "article",
+    "main",
+    "nav",
+    "aside",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "hr",
+    "img",
+    "font",
+}
+
+
+def _balance_html_tags(raw_html: str) -> str:
     """
-    Cierra automáticamente cualquier etiqueta HTML que haya quedado abierta
-    al cortar un texto largo o por omisión del modelo (ej: <b>texto sin cierre).
+    Repara el anidamiento de etiquetas HTML permitidas por Telegram:
+    - Cierra etiquetas internas abiertas antes de un cierre externo mal cruzado.
+    - Descarta etiquetas de cierre huérfanas sin apertura previa.
+    - Cierra al final cualquier etiqueta que haya quedado abierta.
     """
+    text = str(raw_html or "")
+    out: list[str] = []
     stack: list[str] = []
-    # Buscar todas las etiquetas permitidas
-    for m in re.finditer(r"<(/)?([a-z-]+)(?:\s+[^>]*)?>", html, re.IGNORECASE):
-        is_closing = bool(m.group(1))
+    last_pos = 0
+    allowed = {"b", "u", "i", "s", "code", "pre", "tg-spoiler", "blockquote"}
+
+    for m in re.finditer(r"<(/)?([a-z-]+)(?:\s+[^>]*)?>", text, re.IGNORECASE):
         tag_name = m.group(2).lower()
-        if tag_name not in ("b", "u", "i", "s", "code", "pre", "tg-spoiler", "blockquote"):
+        if tag_name not in allowed:
             continue
+        out.append(text[last_pos : m.start()])
+        last_pos = m.end()
+        is_closing = bool(m.group(1))
         if is_closing:
+            if tag_name not in stack:
+                # Cierre huérfano: lo descartamos para evitar errores de parseo en Telegram
+                continue
+            while stack and stack[-1] != tag_name:
+                out.append(f"</{stack.pop()}>")
             if stack and stack[-1] == tag_name:
                 stack.pop()
-            elif tag_name in stack:
-                while stack and stack[-1] != tag_name:
-                    html += f"</{stack.pop()}>"
-                if stack:
-                    stack.pop()
+                out.append(m.group(0))
         else:
             stack.append(tag_name)
+            out.append(m.group(0))
 
-    # Cerrar las que hayan quedado pendientes en orden inverso
+    out.append(text[last_pos:])
     while stack:
-        html += f"</{stack.pop()}>"
-
-    return html
+        out.append(f"</{stack.pop()}>")
+    return "".join(out)
 
 
 _SECTION_EMOJI_HEADER_RE = re.compile(
@@ -1491,44 +1633,52 @@ def _ensure_clean_telegram_spacing(text: str) -> str:
     return result.strip()
 
 
+def _normalize_html_breaks(text: str) -> str:
+    """Normaliza secuencias literales y saltos HTML (<p>, <br>, \\n, /nn) antes de dividir o sanitizar."""
+    out = str(text or "")
+    out = out.replace("\\n\\n", "\n\n").replace("\\n", "\n")
+    out = re.sub(r"(?<!\w)/nn(?!\w)", "\n\n", out, flags=re.IGNORECASE)
+    out = re.sub(r"</p\s*>", "\n\n", out, flags=re.IGNORECASE)
+    out = re.sub(r"<p(?:\s+[^>]*)?>", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"<br\s*/?>", "\n", out, flags=re.IGNORECASE)
+    return out
+
+
 def _sanitize_telegram_html(text: str) -> str:
     """
     Limpia y repara el HTML para el parser estricto de Telegram:
     1. Convierte etiquetas de párrafo y saltos HTML no permitidos (<p>, </p>, <br>) en saltos de línea reales.
     2. Normaliza saltos de línea entre secciones y citas para evitar textos pegados.
-    3. Elimina cualquier otra etiqueta HTML no soportada por Telegram (div, span, header, etc.) conservando su texto interno.
+    3. Elimina únicamente etiquetas HTML reales no soportadas por Telegram (div, span, a, etc.)
+       conservando intactos placeholders gramaticales como <verb> o <clause>.
     4. Corrige etiquetas repetidas como <b>Texto<b> -> <b>Texto</b>.
     5. Escapa los caracteres '&', '<' y '>' que NO formen parte de las etiquetas HTML permitidas.
-    6. Asegura que todas las etiquetas abiertas queden correctamente cerradas.
+    6. Asegura que todas las etiquetas abiertas queden balanceadas y correctamente cerradas.
     """
-    # 0. Reparar secuencias literales filtradas por LLMs (\n\n, \n, /nn) -> saltos de línea reales
-    text = text.replace("\\n\\n", "\n\n").replace("\\n", "\n")
-    text = re.sub(r"(?<!\w)/nn(?!\w)", "\n\n", text, flags=re.IGNORECASE)
-
-    # 1. Convertir párrafos y saltos de línea de HTML a saltos de texto
-    text = re.sub(r"</p\s*>", "\n\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<p\s*>", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    # 0 y 1. Reparar saltos filtrados y etiquetas <p>/<br>
+    text = _normalize_html_breaks(text)
 
     # 2. Garantizar saltos de línea limpios entre secciones y cajas <blockquote>
     text = _ensure_clean_telegram_spacing(text)
 
-    # 2. Eliminar etiquetas no soportadas por Telegram (dejando su contenido intacto)
+    # 3. Eliminar únicamente etiquetas HTML reales no soportadas por Telegram
     def _strip_unsupported(m: re.Match) -> str:
         full = m.group(0)
         tag = m.group(1).lower()
         if tag in ("b", "u", "i", "s", "code", "pre", "tg-spoiler", "blockquote"):
             return full
-        return ""
+        if tag in _HTML_TAGS_TO_STRIP:
+            return ""
+        return full
 
-    text = re.sub(r"</?([a-z-]+)(?:\s+[^>]*)?>", _strip_unsupported, text, flags=re.IGNORECASE)
+    text = re.sub(r"</?([a-z][a-z0-9-]*)(?:\s+[^>]*)?>", _strip_unsupported, text, flags=re.IGNORECASE)
 
-    # 3. Corregir etiquetas mal repetidas en la misma línea
+    # 4. Corregir etiquetas mal repetidas en la misma línea
     for tag in ("b", "u", "i", "code", "tg-spoiler"):
         pattern = re.compile(rf"<{tag}>([^<\n]+)<{tag}>", re.IGNORECASE)
         text = pattern.sub(rf"<{tag}>\1</{tag}>", text)
 
-    # 4. Proteger etiquetas válidas y escapar caracteres especiales
+    # 5. Proteger etiquetas válidas y escapar caracteres especiales
     placeholders: list[str] = []
 
     def _save_tag(match: re.Match) -> str:
@@ -1667,25 +1817,45 @@ async def send_long_message(
     disable_notification: bool = False,
 ) -> None:
     """
-    Envía mensajes con formato HTML sanitizado y hasta 3 reintentos ante timeouts de red.
+    Envía mensajes con formato HTML sanitizado y hasta 3 reintentos ante timeouts o RetryAfter.
     Si el texto incluye '<!-- SPLIT -->', envía cada bloque en una burbuja independiente
     para que cada <tg-spoiler> se destape de forma individual al tocarlo en Telegram.
     """
-    raw_text = str(text or "")
+    raw_text = _normalize_html_breaks(str(text or ""))
     raw_sections = [s.strip() for s in raw_text.split("<!-- SPLIT -->") if _has_visible_html_text(s)]
-    chunks: list[str] = []
+    raw_chunks: list[str] = []
     for section in raw_sections:
-        chunks.extend(_split_html_safely(section, max_len=3600))
-    chunks = [c for c in chunks if _has_visible_html_text(c)]
-    if not chunks:
-        logger.warning("send_long_message omitido: texto vacío tras sanitizar.")
-        return
+        raw_chunks.extend(_split_html_safely(section, max_len=3600))
 
-    for idx, chunk in enumerate(chunks):
-        markup = reply_markup if idx == len(chunks) - 1 else None
+    final_pairs: list[tuple[str, str]] = []
+    for chunk in raw_chunks:
+        if not _has_visible_html_text(chunk):
+            continue
         clean_html = _sanitize_telegram_html(chunk)
         if not _has_visible_html_text(clean_html):
             continue
+        if len(clean_html) <= 4096:
+            final_pairs.append((chunk, clean_html))
+        else:
+            for subchunk in _split_html_safely(chunk, max_len=2400):
+                sub_clean = _sanitize_telegram_html(subchunk)
+                if not _has_visible_html_text(sub_clean):
+                    continue
+                if len(sub_clean) > 4096:
+                    sub_plain = html.unescape(_ALLOWED_TAG_RE.sub("", subchunk)).strip()
+                    for pos in range(0, len(sub_plain), 3900):
+                        piece = sub_plain[pos : pos + 3900].strip()
+                        if piece:
+                            final_pairs.append((piece, html.escape(piece)))
+                else:
+                    final_pairs.append((subchunk, sub_clean))
+
+    if not final_pairs:
+        logger.warning("send_long_message omitido: texto vacío tras sanitizar.")
+        return
+
+    for idx, (chunk, clean_html) in enumerate(final_pairs):
+        markup = reply_markup if idx == len(final_pairs) - 1 else None
         sent = False
         last_exc: Exception | None = None
         for attempt in range(1, 4):
@@ -1704,36 +1874,45 @@ async def send_long_message(
                 break
             except Exception as exc:
                 last_exc = exc
+                retry_after = getattr(exc, "retry_after", None)
                 err_lower = str(exc).lower()
-                is_transient = any(
+                is_transient = retry_after is not None or any(
                     k in err_lower for k in ("timed out", "timeout", "network", "connection", "retry after", "bad gateway")
                 )
                 if is_transient and attempt < 3:
-                    wait_s = 2.5 * attempt
+                    wait_s = (float(retry_after) + 0.5) if retry_after is not None else (2.5 * attempt)
                     logger.warning(
-                        "Timeout/red enviando mensaje a Telegram (intento %d/3: %s). Reintentando en %.1fs...",
+                        "Timeout/rate-limit enviando mensaje a Telegram (intento %d/3: %s). Reintentando en %.1fs...",
                         attempt,
                         exc,
                         wait_s,
                     )
-                    await asyncio.sleep(wait_s)
+                    await asyncio.sleep(min(wait_s, 30.0))
                     continue
                 break
 
         if not sent:
             logger.warning("Fallback HTML en Telegram (%s). Enviando sin etiquetas crudas.", last_exc)
-            plain_fallback = _ALLOWED_TAG_RE.sub("", chunk).strip()
+            plain_fallback = html.unescape(_ALLOWED_TAG_RE.sub("", chunk)).strip()
             if not plain_fallback:
                 continue
-            await bot.send_message(
-                chat_id=chat_id,
-                text=plain_fallback,
-                reply_markup=markup,
-                disable_notification=disable_notification,
-                read_timeout=30,
-                write_timeout=30,
-                connect_timeout=20,
-            )
+            for pos in range(0, len(plain_fallback), 4000):
+                piece = plain_fallback[pos : pos + 4000].strip()
+                if not piece:
+                    continue
+                piece_markup = markup if (pos + 4000) >= len(plain_fallback) else None
+                try:
+                    await bot.send_message(
+                        chat_id=chat_id,
+                        text=piece,
+                        reply_markup=piece_markup,
+                        disable_notification=disable_notification,
+                        read_timeout=30,
+                        write_timeout=30,
+                        connect_timeout=20,
+                    )
+                except Exception as fb_exc:
+                    logger.warning("Fallback de envío plano en Telegram falló: %s", fb_exc)
 
 
 def _split_progressive_blocks(
@@ -1938,7 +2117,15 @@ def _pop_pregen(cache_key: str) -> Any | None:
 
 
 def _clear_retry_counter(callback_data: str, job_label: str = "") -> None:
-    _SILENT_RETRY_COUNTS.pop(callback_data or job_label, None)
+    key = callback_data or job_label
+    _SILENT_RETRY_COUNTS.pop(key, None)
+    if key and scheduler:
+        try:
+            job_id = f"silent_retry_{key}"
+            if scheduler.get_job(job_id):
+                scheduler.remove_job(job_id)
+        except Exception:
+            pass
 
 
 async def _notify_job_failure_with_retry(
@@ -1962,6 +2149,8 @@ async def _notify_job_failure_with_retry(
     """
     if not app:
         return
+    if is_automated and schedule_mode and not _should_run_scheduled_job(schedule_mode, None, False):
+        return
 
     retry_key = callback_data or job_label
     if is_automated and scheduler:
@@ -1969,6 +2158,9 @@ async def _notify_job_failure_with_retry(
         if attempt_num <= len(_SILENT_RETRY_DELAYS_MIN):
             _SILENT_RETRY_COUNTS[retry_key] = attempt_num
             wait_min = _SILENT_RETRY_DELAYS_MIN[attempt_num - 1]
+            eff_kwargs = dict(extra_kwargs or {})
+            if schedule_mode and "schedule_mode" not in eff_kwargs:
+                eff_kwargs["schedule_mode"] = schedule_mode
             try:
                 retry_time = datetime.now(BOGOTA_TZ) + timedelta(minutes=wait_min)
                 scheduler.add_job(
@@ -1976,7 +2168,7 @@ async def _notify_job_failure_with_retry(
                     "date",
                     run_date=retry_time,
                     args=extra_args if extra_args is not None else [app, None],
-                    kwargs=extra_kwargs or {},
+                    kwargs=eff_kwargs,
                     id=f"silent_retry_{retry_key}",
                     replace_existing=True,
                 )
@@ -2085,6 +2277,7 @@ async def job_prewarm_new_terms(
                     "result": result,
                     "queue_snapshot": queue_snapshot,
                     "picked_from_queue": picked_from_queue,
+                    "existing_count": len(existing),
                 },
             )
             logger.info("Pre-generación exitosa lista en caché para new_terms (%s).", clean_mode)
@@ -2099,6 +2292,7 @@ async def job_morning_new_terms(
     silent: bool = False,
     mode: str = "standard",
     schedule_mode: str | None = None,
+    use_pregen: bool = False,
 ) -> None:
     """
     Lunes a Viernes 09:20 AM (pre-generado a las 09:05 AM): Introduce 3 términos nuevos
@@ -2143,11 +2337,13 @@ async def job_morning_new_terms(
                 return
 
         result: dict[str, Any] | None = None
-        if is_automated and not silent:
+        if (is_automated or use_pregen) and not silent:
             cached_pkg = _pop_pregen(f"new_terms:{clean_mode}")
             if cached_pkg:
                 current_q = srs.get_custom_queue()
-                if clean_mode == "street" or current_q == cached_pkg.get("queue_snapshot"):
+                cached_cnt = int(cached_pkg.get("existing_count", -1) or -1)
+                current_cnt = len(srs.data.get("terms", {}))
+                if cached_cnt == current_cnt and (clean_mode == "street" or current_q == cached_pkg.get("queue_snapshot")):
                     result = cached_pkg["result"]
                     picked = cached_pkg.get("picked_from_queue") or []
                     if picked and isinstance(srs.data.get("custom_queue"), list):
@@ -2213,7 +2409,7 @@ async def job_morning_new_terms(
         extra_payload: dict[str, Any] = {}
         if picked_grammar:
             extra_payload["used_grammars"] = [picked_grammar]
-        picked_arch = str(getattr(tutor, "_last_picked_archetype", "") or "").strip()
+        picked_arch = str(result.get("picked_archetype") or getattr(tutor, "_last_picked_archetype", "") or "").strip()
         if picked_arch:
             extra_payload["used_archetypes"] = [picked_arch]
         if deferred_cards:
@@ -2223,7 +2419,7 @@ async def job_morning_new_terms(
             session_type="morning_new_terms",
             target_terms=term_names,
             challenge_text=initial_msg,
-            is_intraday=False,
+            is_intraday=True,
             step=1,
             total_steps=7,
             extra=extra_payload or None,
@@ -2364,16 +2560,11 @@ async def job_nightly_review(
             recent_grammars=srs.get_recent_grammars(),
             silent=silent,
         )
-        picked_g = getattr(tutor, "_last_picked_grammar", "")
-        if picked_g:
-            srs.record_used_grammar(picked_g, save_now=False)
         term_names = [t["term"] for t in due_terms]
 
         # Retrieval-Before-Exposure (Roediger & Karpicke): oculta las tarjetas tras el botón 👁️ Peek Card
         chunks = [c.strip() for c in str(message or "").split("<!-- SPLIT -->") if c.strip()]
         extra_payload: dict[str, Any] = {}
-        if picked_g:
-            extra_payload["used_grammars"] = [picked_g]
         if len(chunks) >= 3:
             initial_msg = chunks[-1]
             extra_payload["hidden_cards"] = {
@@ -2465,6 +2656,7 @@ async def job_weekend_rewrite(app: Application | None, chat_id: str | int | None
             total_steps=3,
             extra=extra_payload or None,
         )
+        _clear_retry_counter("retry_job:rewrite")
         await send_session_with_clean_notification(
             app.bot if app else None,
             target_chat,
@@ -2475,57 +2667,17 @@ async def job_weekend_rewrite(app: Application | None, chat_id: str | int | None
         )
     except Exception as exc:
         logger.exception("Error en job_weekend_rewrite: %s", exc)
-        if silent:
+        if silent or not app:
             raise
-
-
-async def job_weekend_prepositions(app: Application | None, chat_id: str | int | None = None, silent: bool = False) -> None:
-    if not silent and chat_id is None and not is_consolidation_day():
-        return
-    target_chat = chat_id or TELEGRAM_CHAT_ID
-    try:
-        acc_terms = srs.get_accumulated_terms(limit=2)
-        if not acc_terms:
-            await job_morning_new_terms(app, target_chat, force_new=True, silent=silent)
-            return
-
-        message = await _call_with_async_retry(
-            tutor.generate_weekend_prepositions_test,
-            acc_terms,
-            recent_grammars=srs.get_recent_grammars(),
-            silent=silent,
-        )
-        picked_g = getattr(tutor, "_last_picked_grammar", "")
-        if picked_g:
-            srs.record_used_grammar(picked_g, save_now=False)
-        term_names = [t["term"] for t in acc_terms]
-        initial_msg, deferred_cards = _split_progressive_blocks(message, [2])
-        extra_payload_p: dict[str, Any] = {}
-        if picked_g:
-            extra_payload_p["used_grammars"] = [picked_g]
-        if deferred_cards:
-            extra_payload_p["deferred_cards"] = deferred_cards
-        srs.set_active_challenge(
-            session_type="weekend_prepositions",
-            target_terms=term_names,
-            challenge_text=initial_msg,
-            is_intraday=False,
-            step=1,
-            total_steps=3,
-            extra=extra_payload_p or None,
-        )
-        await send_session_with_clean_notification(
-            app.bot if app else None,
+        await _notify_job_failure_with_retry(
+            app,
             target_chat,
-            initial_msg,
-            term_names,
-            silent=silent,
-            session_type="weekend_prepositions",
+            "Weekend Rewrite",
+            job_weekend_rewrite,
+            exc,
+            callback_data="retry_job:rewrite",
+            is_automated=(chat_id is None),
         )
-    except Exception as exc:
-        logger.exception("Error en job_weekend_prepositions: %s", exc)
-        if silent:
-            raise
 
 
 async def job_weekend_production(app: Application | None, chat_id: str | int | None = None, silent: bool = False) -> None:
@@ -2572,6 +2724,7 @@ async def job_weekend_production(app: Application | None, chat_id: str | int | N
             total_steps=3,
             extra=extra_payload_pr or None,
         )
+        _clear_retry_counter("retry_job:production")
         await send_session_with_clean_notification(
             app.bot if app else None,
             target_chat,
@@ -2582,8 +2735,17 @@ async def job_weekend_production(app: Application | None, chat_id: str | int | N
         )
     except Exception as exc:
         logger.exception("Error en job_weekend_production: %s", exc)
-        if silent:
+        if silent or not app:
             raise
+        await _notify_job_failure_with_retry(
+            app,
+            target_chat,
+            "Nightly Active Recall",
+            job_weekend_production,
+            exc,
+            callback_data="retry_job:production",
+            is_automated=(chat_id is None),
+        )
 
 
 _QUIZ_LETTERS = ["A", "B", "C", "D"]
@@ -2728,8 +2890,8 @@ async def job_flash_review(
         return
     target_chat = chat_id or TELEGRAM_CHAT_ID
     try:
-        srs.load()
-        sess = srs.start_flash_session(limit=limit)
+        await asyncio.to_thread(srs.load)
+        sess = srs.start_flash_session(limit=limit, sync_cloud=False)
         if not sess or not sess.get("cards"):
             return
         srs.record_desktop_event(
@@ -2739,6 +2901,7 @@ async def job_flash_review(
             notify_pc=(not silent),
             save_now=True,
         )
+        _clear_retry_counter("retry_job:flash")
         if not silent and app:
             first_card = sess["cards"][0]
             card_html = _format_flashcard_html(sess, 0)
@@ -2754,6 +2917,18 @@ async def job_flash_review(
         logger.exception("Error en job_flash_review: %s", exc)
         if silent or not app:
             raise
+        await _notify_job_failure_with_retry(
+            app,
+            target_chat,
+            "Lightning Flashcards",
+            job_flash_review,
+            exc,
+            schedule_mode=schedule_mode,
+            callback_data="retry_job:flash",
+            extra_args=[app, None],
+            extra_kwargs={"schedule_mode": schedule_mode, "limit": limit},
+            is_automated=(chat_id is None),
+        )
 
 
 async def job_prewarm_vocab_quiz(
@@ -2977,10 +3152,12 @@ async def job_prewarm_reading(
     if not _should_run_scheduled_job(schedule_mode, None, False):
         return
     try:
+        nr_state = srs.get_narrow_reading_state()
+        narrow_topic = str(nr_state.get("topic") or "").strip() if nr_state else None
         reading_data = await _call_with_async_retry(
             tutor.generate_contextual_reading,
             list(srs.data.get("terms", {}).values()),
-            None,
+            narrow_topic,
             srs.get_custom_queue(),
             srs.get_grammar_bank(),
             srs.get_custom_topics(),
@@ -2993,16 +3170,26 @@ async def job_prewarm_reading(
         plain_text = str(reading_data.get("plain_text_for_audio") or "").strip()
         if not plain_text and formatted_html:
             plain_text = _extract_plain_text_from_html(formatted_html)
+        if not _has_visible_html_text(formatted_html) and not plain_text:
+            logger.warning("Pre-generación reading omitida: contenido vacío.")
+            return
         audio_raw_bytes: bytes | None = None
+        audio_accent_label = ""
         if plain_text:
             try:
                 buf = await _generate_tts_bytes_async(plain_text)
                 audio_raw_bytes = buf.getvalue()
+                audio_accent_label = str(getattr(buf, "accent_label", "") or "")
             except Exception as tts_err:
                 logger.warning("Pre-síntesis TTS omitida en prewarm reading: %s", tts_err)
         _put_pregen(
             f"reading:{int(bool(listening_first))}",
-            {"reading_data": reading_data, "audio_bytes": audio_raw_bytes},
+            {
+                "reading_data": reading_data,
+                "audio_bytes": audio_raw_bytes,
+                "accent_label": audio_accent_label,
+                "narrow_topic": narrow_topic or "",
+            },
         )
         logger.info("Pre-generación exitosa lista en caché para reading (listening_first=%s).", listening_first)
     except Exception as exc:
@@ -3029,11 +3216,20 @@ async def job_daily_reading(
     try:
         cached_pkg = _pop_pregen(f"reading:{int(bool(listening_first))}") if (is_automated and not silent) else None
         pregen_audio_bytes: bytes | None = None
+        pregen_accent_label = ""
+        reading_data: dict[str, Any] | None = None
         if cached_pkg:
-            reading_data = cached_pkg["reading_data"]
-            pregen_audio_bytes = cached_pkg.get("audio_bytes")
-            logger.info("Entregando reading (listening_first=%s) al instante desde caché pre-generada.", listening_first)
-        else:
+            cur_nr = srs.get_narrow_reading_state()
+            cur_nr_topic = str(cur_nr.get("topic") or "").strip() if cur_nr else ""
+            cached_nr_topic = str(cached_pkg.get("narrow_topic") or "").strip()
+            if cur_nr_topic == cached_nr_topic:
+                reading_data = cached_pkg.get("reading_data") or {}
+                pregen_audio_bytes = cached_pkg.get("audio_bytes")
+                pregen_accent_label = str(cached_pkg.get("accent_label") or "")
+                if cur_nr_topic:
+                    srs.consume_narrow_reading_topic()
+                logger.info("Entregando reading (listening_first=%s) al instante desde caché pre-generada.", listening_first)
+        if reading_data is None:
             learned_terms = list(srs.data.get("terms", {}).values())
             custom_queued_words = srs.get_custom_queue()
             grammar_bank = srs.get_grammar_bank()
@@ -3087,7 +3283,7 @@ async def job_daily_reading(
 
         if not silent and app:
             if listening_first:
-                article_id = srs.save_pending_reading_article(chosen_topic, title, formatted_html)
+                article_id = srs.save_pending_reading_article(title, chosen_topic, formatted_html)
                 intro_html = (
                     "🎧 <b>LISTENING-FIRST CHALLENGE</b>\n\n"
                     f"🌍 <b>TOPIC:</b> <code>{html.escape(chosen_topic)}</code>\n\n"
@@ -3110,7 +3306,12 @@ async def job_daily_reading(
             audio_sent = False
             if plain_text:
                 try:
-                    audio_buf = io.BytesIO(pregen_audio_bytes) if pregen_audio_bytes else await _generate_tts_bytes_async(plain_text)
+                    if pregen_audio_bytes:
+                        audio_buf = io.BytesIO(pregen_audio_bytes)
+                        audio_buf.name = "reading.mp3"
+                        audio_buf.accent_label = pregen_accent_label
+                    else:
+                        audio_buf = await _generate_tts_bytes_async(plain_text)
                     accent_lbl = getattr(audio_buf, "accent_label", "")
                     accent_suffix = f" ({accent_lbl})" if accent_lbl else ""
                     safe_title = html.escape(title.upper())
@@ -3124,9 +3325,10 @@ async def job_daily_reading(
                     audio_sent = True
                 except Exception as audio_exc:
                     logger.exception("Error enviando audio de lectura: %s", audio_exc)
+                    warn_suffix = " Sending full article text instead:" if listening_first else ""
                     await app.bot.send_message(
                         chat_id=target_chat,
-                        text=f"⚠️ Audio synthesis/upload failed ({audio_exc}). Sending full article text instead:",
+                        text=f"⚠️ Audio synthesis/upload failed ({str(audio_exc)[:220]}).{warn_suffix}",
                         disable_notification=True,
                     )
                     if listening_first and formatted_html:
@@ -3647,6 +3849,15 @@ async def job_weekly_writing(
     Reto corto de escritura exigente gramaticalmente integrando vocabulario aprendido.
     """
     target_chat = chat_id or TELEGRAM_CHAT_ID
+    if await _guard_active_session_for_auto_job(
+        app,
+        target_chat,
+        is_automated=(chat_id is None),
+        silent=silent,
+        job_kind="writing",
+        session_label="Weekly Writing",
+    ):
+        return
     try:
         learned_terms = list(srs.data.get("terms", {}).values())
         custom_queued_words = srs.get_custom_queue()
@@ -3803,12 +4014,15 @@ async def job_friday_hard_terms_checkin(
     app: Application | None,
     chat_id: str | int | None = None,
     silent: bool = False,
+    schedule_mode: str | None = None,
 ) -> None:
-    """Viernes 07:40 PM (o /hard): Check-in multi-selección de términos difíciles para re-estudiarlos con prioridad."""
+    """Viernes 07:40 PM (hábiles, o /hard): Check-in multi-selección de términos difíciles para re-estudiarlos con prioridad."""
+    if not _should_run_scheduled_job(schedule_mode, chat_id, silent):
+        return
     target_chat = chat_id or TELEGRAM_CHAT_ID
     try:
-        srs.load()
-        sess = srs.start_hard_checkin_session(scope="week")
+        await asyncio.to_thread(srs.load)
+        sess = srs.start_hard_checkin_session(scope="week", sync_cloud=False)
         if not sess:
             if not silent and app and chat_id is not None:
                 await app.bot.send_message(
@@ -3816,6 +4030,7 @@ async def job_friday_hard_terms_checkin(
                     text="Your vocabulary bank is still empty. Use /new to learn your first terms!",
                 )
             return
+        _clear_retry_counter("retry_job:hard")
         srs.record_desktop_event(
             kind="hard_checkin",
             title="🧠 Weekly Hard Terms Check-in",
@@ -3835,15 +4050,40 @@ async def job_friday_hard_terms_checkin(
             )
     except Exception as exc:
         logger.exception("Error en job_friday_hard_terms_checkin: %s", exc)
-        if silent:
+        if silent or not app:
             raise
+        await _notify_job_failure_with_retry(
+            app,
+            target_chat,
+            "Weekly Hard Terms Check-in",
+            job_friday_hard_terms_checkin,
+            exc,
+            schedule_mode=schedule_mode,
+            callback_data="retry_job:hard",
+            extra_args=[app, None],
+            extra_kwargs={"schedule_mode": schedule_mode},
+            is_automated=(chat_id is None),
+        )
 
 
 # -----------------------------------------------------------------------------
 # Comandos Manuales y Botones Interactivos
 # -----------------------------------------------------------------------------
+def _clear_awaiting_input_flags(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Limpia todos los estados conversacionales de entrada esperada al ejecutar otro comando."""
+    for flag in (
+        "awaiting_custom_word",
+        "awaiting_custom_topic",
+        "awaiting_grammar_topic",
+        "awaiting_lookup_word",
+    ):
+        context.user_data[flag] = False
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     now_bogota = datetime.now(BOGOTA_TZ).strftime("%Y-%m-%d %H:%M %Z")
     holiday_name = get_colombian_holiday_name()
     day_mode = f"HOLIDAY ({holiday_name})" if holiday_name else ("WEEKEND MODE" if is_consolidation_day() else "WEEKDAY MODE")
@@ -3864,6 +4104,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• /street — Real-life native English (hype, banter, dating, street smarts &amp; real slang)\n"
         "• /flash — Lightning 5-card FSRS sprint (60s)\n"
         "• /review — 4-step spaced review session\n"
+        "• /check — 4-step intraday recall on today's terms\n"
         "• /mix — 10-question adaptive mix quiz (A–D)\n"
         "• /hard — Multi-select hard terms to study again with priority\n"
         "• /lookup — Instant dictionary lookup + audio\n\n"
@@ -4066,7 +4307,7 @@ def _get_flashcard_keyboard(session_id: str, idx: int, term: str) -> InlineKeybo
 
 
 async def _send_lookup_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, query_text: str) -> None:
-    srs.load()
+    await asyncio.to_thread(srs.load)
     matches = srs.lookup_terms(query_text, limit=6)
     if not matches:
         # Fallback instantáneo a Free Dictionary API (dictionaryapi.dev): IPA real + audio humano + botón /add
@@ -4149,9 +4390,9 @@ async def _send_lookup_reply(update: Update, context: ContextTypes.DEFAULT_TYPE,
 
 async def cmd_lookup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Búsqueda instantánea en el banco local (0 llamadas a la IA)."""
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_custom_topic"] = False
-    context.user_data["awaiting_grammar_topic"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     query_text = " ".join(context.args).strip() if context.args else ""
     if not query_text:
         context.user_data["awaiting_lookup_word"] = True
@@ -4163,16 +4404,16 @@ async def cmd_lookup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             disable_notification=True,
         )
         return
-    context.user_data["awaiting_lookup_word"] = False
     await _send_lookup_reply(update, context, query_text)
 
 
 async def cmd_flash(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Modo relámpago de 5 tarjetas rápidas FSRS ([Again] [Hard] [Good] [Easy])."""
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_lookup_word"] = False
-    srs.load()
-    sess = srs.start_flash_session(limit=5)
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
+    await asyncio.to_thread(srs.load)
+    sess = srs.start_flash_session(limit=5, sync_cloud=False)
     if not sess:
         await update.message.reply_text("Your vocabulary bank is empty. Use /new to learn your first words!")
         return
@@ -4186,35 +4427,37 @@ async def cmd_flash(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         reply_markup=markup,
         disable_notification=False,
     )
+    await asyncio.to_thread(srs.flush_cloud)
 
 
 async def cmd_weak(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Rescue Drill de 5 preguntas enfocado exclusivamente en leeches y errores recurrentes ES->EN."""
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_lookup_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🎯 Generating 5-question Weakness & Error Rescue Drill...", disable_notification=True)
     await job_vocab_quiz(context.application, update.effective_chat.id, quiz_mode="weak")
 
 
 async def cmd_hard(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Abre el selector multi-selección de términos difíciles para re-estudiarlos con prioridad."""
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_custom_topic"] = False
-    context.user_data["awaiting_grammar_topic"] = False
-    context.user_data["awaiting_lookup_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await job_friday_hard_terms_checkin(context.application, update.effective_chat.id)
 
 
 async def cmd_chart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Genera y envía la gráfica visual de progreso FSRS y tendencias (4 paneles)."""
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_lookup_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     status = await update.message.reply_text("📊 Rendering your 4-panel performance dashboard...", disable_notification=True)
     try:
-        srs.load()
+        await asyncio.to_thread(srs.load)
         stats = srs.get_stats_summary()
         intuitive = srs.get_intuitive_stats_report()
-        terms = list(srs.data.get("terms", {}).values())
+        terms = srs.get_terms_snapshot()
         png_bytes = await asyncio.to_thread(
             render_progress_chart,
             stats,
@@ -4264,18 +4507,25 @@ async def cmd_chart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Módulo de solo lectura con todos los horarios automáticos (Bogotá UTC-5)."""
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     sched = _build_schedule_overview()
     await send_long_message(context.bot, update.effective_chat.id, sched["html_text"], disable_notification=True)
 
 
 async def cmd_new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("Preparing your 15-minute vocabulary session (3 terms)...", disable_notification=True)
     await job_morning_new_terms(context.application, update.effective_chat.id, force_new=True)
 
 
 async def cmd_street(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text(
         "🔥 Preparing your 15-minute Street & Real-Life English session (anger, dating, banter & slang with prudence guide)...",
         disable_notification=True,
@@ -4284,31 +4534,41 @@ async def cmd_street(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def cmd_check(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("Preparing midday recall...", disable_notification=True)
     await job_intraday_check(context.application, update.effective_chat.id)
 
 
 async def cmd_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("Loading spaced review session...", disable_notification=True)
     await job_nightly_review(context.application, update.effective_chat.id, from_backlog_pause=True)
 
 
 async def cmd_rewrite(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("Preparing rewrite practice...", disable_notification=True)
     await job_weekend_rewrite(context.application, update.effective_chat.id)
 
 
 async def cmd_quiz(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🧩 Generating 10 contextual multiple-choice questions...", disable_notification=True)
     await job_vocab_quiz(context.application, update.effective_chat.id, quiz_mode="quiz")
 
 
 async def cmd_mix(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("⚡ Generating 10 adaptive mix questions (Context, Preps, ES->EN Traps & C1 Upgrade)...", disable_notification=True)
     await job_vocab_quiz(context.application, update.effective_chat.id, quiz_mode="mix")
 
@@ -4318,55 +4578,73 @@ async def cmd_preps(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_production(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("Preparing active recall session...", disable_notification=True)
     await job_weekend_production(context.application, update.effective_chat.id)
 
 
 async def cmd_read(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("📖 Generating your contextual reading article + neural audio + quiz...", disable_notification=True)
     await job_daily_reading(context.application, update.effective_chat.id, listening_first=False)
 
 
 async def cmd_listen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🎧 Preparing Listening-First challenge (audio + quiz first)...", disable_notification=True)
     await job_daily_reading(context.application, update.effective_chat.id, listening_first=True)
 
 
 async def cmd_fluent(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🎙️ Starting Fluency Sprint (45–60s continuous voice)...", disable_notification=True)
     await job_fluency_sprint(context.application, update.effective_chat.id)
 
 
 async def cmd_shadow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🗣️ Preparing 4-step Shadowing & Tongue Twister drill...", disable_notification=True)
     await job_shadowing_drill(context.application, update.effective_chat.id)
 
 
 async def cmd_debate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("⚡ Cooking up a spicy 2-turn Hot Take Micro-Debate...", disable_notification=True)
     await job_micro_debate(context.application, update.effective_chat.id)
 
 
 async def cmd_bugs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🕵️ Mining your recent sessions for Hunt Your Own Bug...", disable_notification=True)
     await job_bug_hunt(context.application, update.effective_chat.id)
 
 
 async def cmd_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("🔗 Preparing Connected Speech Lab (natural linking & reductions)...", disable_notification=True)
     await job_connected_speech_drill(context.application, update.effective_chat.id)
 
 
 async def cmd_write(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     await update.message.reply_text("✍️ Preparing your writing challenge...", disable_notification=True)
     await job_weekly_writing(context.application, update.effective_chat.id)
 
@@ -4451,8 +4729,10 @@ async def _enqueue_topics_and_reply(update: Update, context: ContextTypes.DEFAUL
 
 async def _teach_and_save_grammar(update: Update, context: ContextTypes.DEFAULT_TYPE, grammar_topic: str) -> None:
     """Genera la lección explicativa de una estructura gramatical y la guarda en grammar_bank."""
+    if not update.message:
+        return
     status = await update.message.reply_text(
-        f"📐 Researching and preparing your masterclass on <b>{grammar_topic.upper()}</b>...",
+        f"📐 Researching and preparing your masterclass on <b>{html.escape(grammar_topic.upper())}</b>...",
         parse_mode="HTML",
         disable_notification=True,
     )
@@ -4464,11 +4744,14 @@ async def _teach_and_save_grammar(update: Update, context: ContextTypes.DEFAULT_
         formatted_html = lesson.get("formatted_html", "")
 
         srs.add_grammar_structure(name=structure_name, formula=formula, summary=summary)
-        await status.delete()
+        try:
+            await status.delete()
+        except Exception:
+            pass
         await send_long_message(context.bot, update.effective_chat.id, formatted_html)
     except Exception as exc:
         logger.exception("Error en _teach_and_save_grammar: %s", exc)
-        await status.edit_text(f"⚠️ Error generating grammar lesson: {exc}")
+        await status.edit_text(f"⚠️ Error generating grammar lesson: {str(exc)[:300]}")
 
 
 async def cmd_words(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -4476,31 +4759,42 @@ async def cmd_words(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     Muestra un listado limpio de todas las palabras aprendidas/en estudio:
     únicamente la palabra en MAYÚSCULAS y su significado en español oculto con <tg-spoiler>.
     """
+    if not update.message:
+        return
     context.user_data["awaiting_custom_word"] = False
     context.user_data["awaiting_custom_topic"] = False
     context.user_data["awaiting_grammar_topic"] = False
+    context.user_data["awaiting_lookup_word"] = False
 
-    srs.load()
+    await asyncio.to_thread(srs.load)
     terms_map = srs.data.get("terms", {})
     if not terms_map:
         await update.message.reply_text("Your vocabulary bank is currently empty. Use /new to learn words.")
         return
 
-    # Ordenar alfabéticamente
-    sorted_terms = sorted(terms_map.values(), key=lambda x: x.get("term", "").lower())
-    
-    sections: list[str] = ["📚 <b>VOCABULARY LIST</b>\n<i>Tap each blurred box to reveal its Spanish meaning:</i>\n"]
-    
+    # Ordenar alfabéticamente y agrupar en lotes (~12 términos por burbuja) para evitar rate limits
+    sorted_terms = sorted(terms_map.values(), key=lambda x: str(x.get("term", "")).lower())
+    entries: list[str] = []
     for idx, item in enumerate(sorted_terms, start=1):
-        term_upper = item.get("term", "").upper()
-        meaning = item.get("meaning", "No definition").strip()
-        # Ponemos <!-- SPLIT --> para que cada palabra vaya en su burbuja o bloque independiente
-        # y al tocar el spoiler de una palabra NO se destapen las demás
-        block = (
-            f"<b>{idx}. <u>{term_upper}</u></b>\n\n"
+        term_upper = html.escape(str(item.get("term", "")).upper())
+        meaning = html.escape(str(item.get("meaning", "No definition")).strip())
+        entries.append(
+            f"<b>{idx}. <u>{term_upper}</u></b>\n"
             f"🇪🇸 <tg-spoiler><b>{meaning}</b></tg-spoiler>"
         )
-        sections.append(block)
+
+    batch_size = 12
+    sections: list[str] = []
+    for start in range(0, len(entries), batch_size):
+        chunk = entries[start : start + batch_size]
+        if start == 0:
+            header = (
+                f"📚 <b>VOCABULARY LIST ({len(sorted_terms)} TERMS)</b>\n"
+                "<i>Tap any blurred box to reveal its Spanish meaning:</i>\n\n"
+            )
+        else:
+            header = ""
+        sections.append(header + "\n\n".join(chunk))
 
     full_message = "\n<!-- SPLIT -->\n".join(sections)
     await send_long_message(context.bot, update.effective_chat.id, full_message)
@@ -4512,13 +4806,16 @@ async def cmd_grammar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     La IA la explica con ejemplos e interpretación en español oculta con <tg-spoiler> y la guarda
     para integrarla en las futuras lecturas (/read).
     """
+    if not update.message:
+        return
     context.user_data["awaiting_custom_word"] = False
     context.user_data["awaiting_custom_topic"] = False
+    context.user_data["awaiting_lookup_word"] = False
     grammar_topic = " ".join(context.args).strip() if context.args else ""
     if not grammar_topic:
         context.user_data["awaiting_grammar_topic"] = True
         bank = srs.get_grammar_bank()
-        bank_names = [g.get("name", "") for g in bank if isinstance(g, dict)]
+        bank_names = [html.escape(str(g.get("name", ""))) for g in bank if isinstance(g, dict) and g.get("name")]
         bank_line = f"\n<b>LEARNED GRAMMAR BANK ({len(bank_names)}):</b> <code>{', '.join(bank_names)}</code>\n" if bank_names else ""
         await send_long_message(
             context.bot,
@@ -4539,8 +4836,9 @@ async def cmd_topic(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     Permite al usuario agregar, ver o quitar temas en su banco prioritario de lectura/listening
     (/topic, /topic [tema], /topic remove [tema]).
     """
-    context.user_data["awaiting_custom_word"] = False
-    context.user_data["awaiting_grammar_topic"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     custom_topic = " ".join(context.args).strip() if context.args else ""
     if not custom_topic:
         context.user_data["awaiting_custom_topic"] = True
@@ -4590,12 +4888,18 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     Si el usuario toca /add en el menú sin argumentos, le pide que escriba la palabra.
     Si escribe /add [palabra], la guarda directamente en la cola progresiva.
     """
-    context.user_data["awaiting_custom_topic"] = False
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
     custom_term = " ".join(context.args).strip() if context.args else ""
     if not custom_term:
         context.user_data["awaiting_custom_word"] = True
         queue = srs.get_custom_queue()
-        queue_line = f"\n<b>CURRENT QUEUE ({len(queue)}):</b> <code>{', '.join(queue)}</code>\n" if queue else ""
+        queue_line = (
+            f"\n<b>CURRENT QUEUE ({len(queue)}):</b> <code>{', '.join(html.escape(str(w)) for w in queue)}</code>\n"
+            if queue
+            else ""
+        )
         await send_long_message(
             context.bot,
             update.effective_chat.id,
@@ -4611,8 +4915,10 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data["awaiting_custom_word"] = False
-    srs.load()
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
+    await asyncio.to_thread(srs.load)
     stats = srs.get_stats_summary()
     intuitive = srs.get_intuitive_stats_report()
     queue = stats.get("custom_queue", [])
@@ -4751,7 +5057,7 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Maneja botones de sesión ([💡 Hint], [🔊 Pronounce], [🏁 Finish]), reintentos, quiz lector (rquiz:...) y transcript (rshow:...)."""
     query = update.callback_query
-    if not query or not query.data:
+    if not query or not query.data or not query.message:
         return
 
     if query.data == "dismiss_nudge":
@@ -4772,9 +5078,9 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
         chat_id = query.message.chat_id
         app = context.application
         if kind == "morning_terms":
-            await job_morning_new_terms(app, chat_id, force_new=True)
+            await job_morning_new_terms(app, chat_id, force_new=True, use_pregen=True)
         elif kind == "street":
-            await job_morning_new_terms(app, chat_id, force_new=True, mode="street")
+            await job_morning_new_terms(app, chat_id, force_new=True, mode="street", use_pregen=True)
         elif kind == "review":
             await job_nightly_review(app, chat_id, from_backlog_pause=True)
         elif kind == "fluency":
@@ -4846,6 +5152,14 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             await job_connected_speech_drill(app, chat_id)
         elif kind == "writing":
             await job_weekly_writing(app, chat_id)
+        elif kind == "rewrite":
+            await job_weekend_rewrite(app, chat_id)
+        elif kind == "production":
+            await job_weekend_production(app, chat_id)
+        elif kind == "flash":
+            await job_flash_review(app, chat_id)
+        elif kind == "hard":
+            await job_friday_hard_terms_checkin(app, chat_id)
         elif kind == "review":
             await job_nightly_review(app, chat_id)
         elif kind == "intraday":
@@ -4874,28 +5188,16 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 audio_bytes=a_bytes,
                 voice_duration=v_dur,
             )
-            await status_msg.delete()
-            fb_html = str(res.get("feedback_html") or "")
-            nxt_html = str(res.get("next_step_html") or "")
-            if res.get("has_next") and fb_html and nxt_html:
-                await send_long_message(context.bot, query.message.chat_id, fb_html)
-                await send_long_message(
-                    context.bot,
-                    query.message.chat_id,
-                    nxt_html,
-                    reply_markup=get_challenge_keyboard(),
-                )
-                await _send_deferred_audio(context.bot, query.message.chat_id, res.get("next_audio"))
-            else:
-                joined_all = "\n\n".join(res["parts"])
-                await send_long_message(
-                    context.bot,
-                    query.message.chat_id,
-                    joined_all,
-                    reply_markup=get_challenge_keyboard() if res.get("has_next") else None,
-                )
-                if res.get("has_next"):
-                    await _send_deferred_audio(context.bot, query.message.chat_id, res.get("next_audio"))
+            context.user_data.pop("pending_retry_eval", None)
+            try:
+                await status_msg.delete()
+            except Exception:
+                pass
+            await _send_practice_response_telegram(
+                context.bot,
+                query.message.chat_id,
+                res,
+            )
         except Exception as retry_err:
             logger.exception("Error re-evaluando: %s", retry_err)
             retry_markup = InlineKeyboardMarkup([
@@ -4919,7 +5221,15 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         await query.answer("Starting comprehension quiz...")
         try:
-            await query.edit_message_reply_markup(reply_markup=None)
+            old_rows = getattr(getattr(query.message, "reply_markup", None), "inline_keyboard", None) or []
+            kept_rows = [
+                list(row)
+                for row in old_rows
+                if not any(str(getattr(btn, "callback_data", "")).startswith("rstart:") for btn in row)
+            ]
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup(kept_rows) if kept_rows else None
+            )
         except Exception:
             pass
         cur_idx = int(quiz.get("current_index", 0))
@@ -4964,7 +5274,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.answer("Invalid option.", show_alert=False)
             return
 
-        result = srs.record_reading_quiz_answer(quiz_id, q_idx, opt_idx)
+        result = srs.record_reading_quiz_answer(quiz_id, q_idx, opt_idx, sync_cloud=False)
         if result is None:
             await query.answer("This reading quiz has already ended or expired.")
             try:
@@ -5074,6 +5384,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     parse_mode="HTML",
                     disable_notification=True,
                 )
+        await asyncio.to_thread(srs.flush_cloud)
         return
 
     if query.data.startswith("vquiz:"):
@@ -5089,7 +5400,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.answer("Invalid option.", show_alert=False)
             return
 
-        result = srs.record_vocab_quiz_answer(quiz_id, q_idx, opt_idx)
+        result = srs.record_vocab_quiz_answer(quiz_id, q_idx, opt_idx, sync_cloud=False)
         if result is None:
             await query.answer("This contextual quiz has already ended or expired.")
             try:
@@ -5201,6 +5512,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     parse_mode="HTML",
                     disable_notification=True,
                 )
+        await asyncio.to_thread(srs.flush_cloud)
         return
 
     if query.data.startswith("c1audio:"):
@@ -5307,7 +5619,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.answer("Invalid flash rating.")
             return
 
-        res = srs.record_flash_rating(sid, c_idx, r_val)
+        res = srs.record_flash_rating(sid, c_idx, r_val, sync_cloud=False)
         if res is None:
             await query.answer("This flash session has ended or expired.")
             try:
@@ -5375,12 +5687,13 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 disable_notification=True,
                 reply_markup=again_markup,
             )
+        await asyncio.to_thread(srs.flush_cloud)
         return
 
     if query.data == "flash_quick":
         await query.answer("Starting 5-card Flash sprint...")
-        srs.load()
-        sess = srs.start_flash_session(limit=5)
+        await asyncio.to_thread(srs.load)
+        sess = srs.start_flash_session(limit=5, sync_cloud=False)
         if not sess:
             await query.message.reply_text("Your vocabulary bank is empty. Use /new first!")
             return
@@ -5392,6 +5705,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=_get_flashcard_keyboard(sess["session_id"], 0, first_card.get("term", "")),
             disable_notification=True,
         )
+        await asyncio.to_thread(srs.flush_cloud)
         return
 
     if query.data == "hard_open":
@@ -5425,7 +5739,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             active_keys = _get_hard_checkin_active_keys(sess)
             if 0 <= t_idx < len(active_keys):
                 tk = active_keys[t_idx]
-                sess = srs.toggle_hard_checkin_term(sid, tk) or sess
+                sess = srs.toggle_hard_checkin_term(sid, tk, sync_cloud=False) or sess
                 is_now_sel = tk in (sess.get("selected") or [])
                 await query.answer("✅ Marked as hard" if is_now_sel else "Removed")
             else:
@@ -5438,6 +5752,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
             except Exception as exc:
                 logger.debug("No se pudo actualizar hard_checkin toggle: %s", exc)
+            await asyncio.to_thread(srs.flush_cloud)
             return
 
         if action_kind == "p" and len(parts) >= 4:
@@ -5445,7 +5760,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 new_page = int(parts[3])
             except ValueError:
                 new_page = 0
-            sess = srs.set_hard_checkin_view(sid, page=new_page) or sess
+            sess = srs.set_hard_checkin_view(sid, page=new_page, sync_cloud=False) or sess
             await query.answer(f"Page {int(sess.get('page', 0)) + 1}")
             try:
                 await query.edit_message_text(
@@ -5455,11 +5770,12 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
             except Exception as exc:
                 logger.debug("No se pudo paginar hard_checkin: %s", exc)
+            await asyncio.to_thread(srs.flush_cloud)
             return
 
         if action_kind == "s" and len(parts) >= 4:
             new_scope = parts[3]
-            sess = srs.set_hard_checkin_view(sid, scope=new_scope) or sess
+            sess = srs.set_hard_checkin_view(sid, scope=new_scope, sync_cloud=False) or sess
             await query.answer("Switched view")
             try:
                 await query.edit_message_text(
@@ -5469,10 +5785,11 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
             except Exception as exc:
                 logger.debug("No se pudo cambiar vista hard_checkin: %s", exc)
+            await asyncio.to_thread(srs.flush_cloud)
             return
 
         if action_kind == "none":
-            srs.clear_hard_checkin_session()
+            srs.clear_hard_checkin_session(sync_cloud=False)
             await query.answer("Awesome! 🎉")
             done_html = (
                 "🧠 <b>WEEKLY HARD TERMS CHECK-IN — ALL CLEAR!</b>\n"
@@ -5487,6 +5804,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
             except Exception:
                 pass
+            await asyncio.to_thread(srs.flush_cloud)
             return
 
         if action_kind == "ok":
@@ -5494,7 +5812,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not selected_keys:
                 await query.answer("Tap at least 1 term first, or tap 'All Clear!'", show_alert=False)
                 return
-            boosted = srs.apply_hard_terms_boost(selected_keys)
+            boosted = srs.apply_hard_terms_boost(selected_keys, sync_cloud=False)
             await query.answer(f"🎯 {len(boosted)} term(s) queued for priority review!")
             today_pretty = srs.format_review_date_en(srs._today_str(), include_relative=True)
             term_bullets = "\n".join(
@@ -5522,16 +5840,27 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     reply_markup=quick_markup,
                 )
             except Exception as exc:
-                logger.warning("Error editando confirmación hard_checkin: %s", exc)
+                logger.warning("Error editando confirmación hard_checkin (%s). Usando send_long_message.", exc)
+                try:
+                    await query.edit_message_reply_markup(reply_markup=None)
+                except Exception:
+                    pass
+                await send_long_message(
+                    context.bot,
+                    query.message.chat_id,
+                    confirmed_html,
+                    reply_markup=quick_markup,
+                )
+            await asyncio.to_thread(srs.flush_cloud)
             return
 
     if query.data == "chart_refresh":
         await query.answer("Rendering 4-panel dashboard...")
         try:
-            srs.load()
+            await asyncio.to_thread(srs.load)
             stats = srs.get_stats_summary()
             intuitive = srs.get_intuitive_stats_report()
-            terms = list(srs.data.get("terms", {}).values())
+            terms = srs.get_terms_snapshot()
             png_bytes = await asyncio.to_thread(
                 render_progress_chart,
                 stats,
@@ -5601,19 +5930,30 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             disable_notification=True,
         )
     elif query.data == "action_pronounce":
-        if active and active.get("session_type") == "shadowing_drill" and active.get("reference_text"):
+        session_t_pron = str(active.get("session_type", "")) if active else ""
+        if active and session_t_pron in ("shadowing_drill", "connected_speech", "micro_debate") and active.get("reference_text"):
             try:
                 ref_audio = str(active.get("reference_text", "")).strip()
-                cur_s = int(active.get("step", 1))
-                tot_s = int(active.get("total_steps", 4))
-                is_twister_s = (tot_s >= 4 and cur_s >= 3) or (tot_s == 2 and cur_s >= 2)
-                rate = "-12%" if is_twister_s else "-8%"
+                cur_s = int(active.get("step", 1) or 1)
+                tot_s = int(active.get("total_steps", 1) or 1)
+                if session_t_pron == "shadowing_drill":
+                    is_twister_s = (tot_s >= 4 and cur_s >= 3) or (tot_s == 2 and cur_s >= 2)
+                    rate = "-12%" if is_twister_s else "-8%"
+                    cap = (
+                        f"👅 <b>TONGUE TWISTER AUDIO — STEP {cur_s}/{tot_s}</b>"
+                        if is_twister_s
+                        else f"🎧 <b>SHADOWING MODEL AUDIO — STEP {cur_s}/{tot_s}</b>"
+                    )
+                elif session_t_pron == "connected_speech":
+                    rate = "+3%"
+                    cap = f"🔗 <b>CONNECTED SPEECH MODEL AUDIO — STEP {cur_s}/{tot_s}</b>"
+                else:
+                    rate = "-4%"
+                    cap = f"🎙️ <b>MICRO-DEBATE PROMPT AUDIO — STEP {cur_s}/{tot_s}</b>"
                 audio_buf = await _generate_tts_bytes_async(ref_audio, rate=rate)
-                cap = (
-                    f"👅 <b>TONGUE TWISTER AUDIO — STEP {cur_s}/{tot_s}</b>"
-                    if is_twister_s
-                    else f"🎧 <b>SHADOWING MODEL AUDIO — STEP {cur_s}/{tot_s}</b>"
-                )
+                accent_lbl = getattr(audio_buf, "accent_label", "")
+                if accent_lbl:
+                    cap = f"{cap}  <code>[{accent_lbl}]</code>"
                 await _send_voice_resilient(
                     context.bot,
                     query.message.chat_id,
@@ -5622,8 +5962,8 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     disable_notification=True,
                 )
             except Exception as exc:
-                logger.exception("Error generando audio de shadowing: %s", exc)
-                await query.message.reply_text(f"Could not generate audio: {exc}")
+                logger.exception("Error generando audio del reto (%s): %s", session_t_pron, exc)
+                await query.message.reply_text(f"Could not generate audio: {str(exc)[:220]}")
             return
         if not target_terms:
             await query.message.reply_text("Start a session with /new or /review first.")
@@ -5670,10 +6010,23 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not active:
             await query.message.reply_text("No active session. Use /new, /street, or /review to start!")
             return
-        cur_step = int(active.get("step", 1))
-        tot_steps = int(active.get("total_steps", 1))
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        if active.get("awaiting_final_choice"):
+            await send_long_message(
+                context.bot,
+                query.message.chat_id,
+                _build_final_step_choice_prompt(active.get("target_terms")),
+                reply_markup=_get_final_step_choice_keyboard(),
+                disable_notification=True,
+            )
+            return
+        cur_step = int(active.get("step", 1) or 1)
+        tot_steps = int(active.get("total_steps", 1) or 1)
+        session_t = str(active.get("session_type", ""))
         if cur_step < tot_steps:
-            session_t = str(active.get("session_type", ""))
             raw_skip_prompt = (
                 ""
                 if session_t == "shadowing_drill"
@@ -5681,6 +6034,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     active,
                     recent_grammars=srs.get_recent_grammars(),
                     term_records=srs.data.get("terms"),
+                    grammar_bank=srs.get_grammar_bank(),
                 )
             )
             combined_next, next_audio, next_ref = _extract_next_step_bundle(active, raw_skip_prompt)
@@ -5689,13 +6043,15 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                     active,
                     recent_grammars=srs.get_recent_grammars(),
                     term_records=srs.data.get("terms"),
+                    grammar_bank=srs.get_grammar_bank(),
                 )
-            picked_g = getattr(tutor, "_last_picked_grammar", "") if session_t != "shadowing_drill" else ""
+            picked_g = getattr(tutor, "_last_picked_grammar", "") if session_t not in ("shadowing_drill", "fluency_sprint", "micro_debate") else ""
+            picked_a = str(getattr(tutor, "_last_picked_archetype", "") or "").strip()
             if session_t == "morning_new_terms" and cur_step == 6 and tot_steps == 7:
                 srs.stage_pending_final_step(
                     combined_next,
                     pending_grammar=picked_g or None,
-                    pending_archetype=getattr(tutor, "_last_picked_archetype", "") or None,
+                    pending_archetype=picked_a or None,
                 )
                 await send_long_message(
                     context.bot,
@@ -5710,6 +6066,7 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 srs.advance_challenge_step(
                     combined_next,
                     used_grammar=picked_g or None,
+                    used_archetype=picked_a or None,
                     next_reference_text=next_ref,
                 )
                 await send_long_message(
@@ -5721,9 +6078,30 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
                 await _send_deferred_audio(context.bot, query.message.chat_id, next_audio)
         else:
-            srs.clear_active_challenge()
+            s_label = _DESKTOP_SESSION_TITLES.get(session_t, "PRACTICE SESSION").upper()
+            srs.clear_active_challenge(save_now=False)
             streak_days = srs.update_daily_streak()
-            comp_html = _build_workout_completed_html("PRACTICE SESSION", streak_days, total_steps=tot_steps)
+            comp_html = _build_workout_completed_html(s_label, streak_days, total_steps=tot_steps)
+            srs.append_desktop_chat(
+                role="bot",
+                kind="summary",
+                title=f"Workout Completed — {s_label.title()}",
+                html=comp_html,
+                save_now=False,
+            )
+            srs.record_desktop_feedback(
+                {
+                    "transcription": "",
+                    "feedback_html": "",
+                    "srs_updates": [],
+                    "habit_events": [],
+                    "completed": True,
+                    "completion_html": comp_html,
+                },
+                save_now=False,
+            )
+            srs.save(sync_cloud=False)
+            await asyncio.to_thread(srs.flush_cloud)
             await _send_celebration_html(
                 context.bot,
                 query.message.chat_id,
@@ -5735,17 +6113,54 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not active or not active.get("awaiting_final_choice"):
             await query.message.reply_text("Step 7 is no longer pending. Use /new or /review to start a fresh session!")
             return
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
         await _deliver_pending_final_step(context.bot, query.message.chat_id)
     elif query.data == "final_step:finish":
-        if not active:
-            await query.message.reply_text("Session already completed! 🎉")
+        if not active or not active.get("awaiting_final_choice"):
+            await query.message.reply_text("Step 6 checkpoint is no longer pending.")
             return
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
         await _finish_at_step6_checkpoint(context.bot, query.message.chat_id)
     elif query.data == "action_finish":
-        tot_steps = int(active.get("total_steps", 0)) if active else 0
-        srs.clear_active_challenge()
+        if not active:
+            await query.message.reply_text("No active session right now.")
+            return
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        session_t = str(active.get("session_type", ""))
+        tot_steps = int(active.get("total_steps", 0) or 0)
+        s_label = _DESKTOP_SESSION_TITLES.get(session_t, "PRACTICE SESSION").upper()
+        srs.clear_active_challenge(save_now=False)
         streak_days = srs.update_daily_streak()
-        comp_html = _build_workout_completed_html("PRACTICE SESSION", streak_days, total_steps=tot_steps)
+        comp_html = _build_workout_completed_html(s_label, streak_days, total_steps=tot_steps)
+        srs.append_desktop_chat(
+            role="bot",
+            kind="summary",
+            title=f"Session Finished — {s_label.title()}",
+            html=comp_html,
+            save_now=False,
+        )
+        srs.record_desktop_feedback(
+            {
+                "transcription": "",
+                "feedback_html": "",
+                "srs_updates": [],
+                "habit_events": [],
+                "completed": True,
+                "completion_html": comp_html,
+            },
+            save_now=False,
+        )
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
         await _send_celebration_html(
             context.bot,
             query.message.chat_id,
@@ -5781,10 +6196,11 @@ def _build_final_step_choice_prompt(target_terms: list[str] | None = None) -> st
     )
 
 
-async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
+def _activate_pending_final_step() -> tuple[str, str]:
+    """Activa el Paso 7 combinado previamente preparado en `srs` (compartido por Telegram y Desktop)."""
     active = srs.get_active_challenge()
     if not active:
-        return False
+        return "", ""
     pending_prompt = str(active.get("pending_final_step") or "").strip()
     pending_grammar = str(active.get("pending_final_grammar") or "").strip()
     pending_arch = str(active.get("pending_final_archetype") or "").strip()
@@ -5793,6 +6209,7 @@ async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
             active,
             recent_grammars=srs.get_recent_grammars(),
             term_records=srs.data.get("terms"),
+            grammar_bank=srs.get_grammar_bank(),
         )
         pending_grammar = getattr(tutor, "_last_picked_grammar", "") or pending_grammar
     if pending_grammar:
@@ -5801,7 +6218,17 @@ async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
         pending_prompt,
         used_grammar=pending_grammar or None,
         used_archetype=pending_arch or None,
+        save_now=False,
     )
+    return pending_prompt, pending_grammar
+
+
+async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
+    pending_prompt, _ = _activate_pending_final_step()
+    if not pending_prompt:
+        return False
+    srs.save(sync_cloud=False)
+    await asyncio.to_thread(srs.flush_cloud)
     await send_long_message(
         bot,
         chat_id,
@@ -5812,10 +6239,36 @@ async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
     return True
 
 
-async def _finish_at_step6_checkpoint(bot: Bot, chat_id: int) -> None:
-    srs.clear_active_challenge()
+def _complete_step6_checkpoint_state() -> tuple[str, int]:
+    """Cierra la sesión en el punto de control del Paso 6 y actualiza racha y feed desktop."""
+    srs.clear_active_challenge(save_now=False)
     streak_days = srs.update_daily_streak()
     comp_html = _build_workout_completed_html("DAILY VOCABULARY", streak_days, total_steps=6)
+    srs.append_desktop_chat(
+        role="bot",
+        kind="summary",
+        title="Workout Completed — Daily Vocabulary",
+        html=comp_html,
+        save_now=False,
+    )
+    srs.record_desktop_feedback(
+        {
+            "transcription": "",
+            "feedback_html": "",
+            "srs_updates": [],
+            "habit_events": [],
+            "completed": True,
+            "completion_html": comp_html,
+        },
+        save_now=False,
+    )
+    srs.save(sync_cloud=False)
+    return comp_html, streak_days
+
+
+async def _finish_at_step6_checkpoint(bot: Bot, chat_id: int) -> None:
+    comp_html, _ = _complete_step6_checkpoint_state()
+    await asyncio.to_thread(srs.flush_cloud)
     done_markup = InlineKeyboardMarkup(
         [
             [
@@ -5992,9 +6445,15 @@ def _build_invalid_attempt_response(
     )
     return {
         "parts": [retry_html],
-        "has_next": True,
+        "feedback_html": retry_html,
+        "next_step_html": "",
+        "next_audio": None,
+        "awaiting_final_choice": False,
+        "invalid_attempt": True,
+        "has_next": bool(active_challenge),
         "reaction_emoji": None,
         "toast_msg": toast_msg,
+        "c1_upgrade_id": "",
     }
 
 
@@ -6096,6 +6555,7 @@ async def _evaluate_and_save_practice(
             known_terms,
             top_errors,
             recent_grammars=srs.get_recent_grammars(),
+            grammar_bank=srs.get_grammar_bank(),
             silent=True,
         )
 
@@ -6113,6 +6573,14 @@ async def _evaluate_and_save_practice(
             is_audio=(audio_bytes is not None),
         )
 
+    cur_step_pre = int(active_challenge.get("step", 1) or 1) if active_challenge else 1
+    cur_total_pre = int(active_challenge.get("total_steps", 1) or 1) if active_challenge else 1
+    is_step6_checkpoint_pre = bool(
+        active_challenge
+        and session_type == "morning_new_terms"
+        and cur_step_pre == 6
+        and cur_total_pre == 7
+    )
     evaluations = eval_result.get("evaluations", [])
     error_patterns = eval_result.get("error_patterns", [])
     lt_matches = eval_result.get("languagetool_matches") or []
@@ -6121,7 +6589,7 @@ async def _evaluate_and_save_practice(
     feedback_message = _space_feedback_bullets(eval_result.get("feedback_message", ""))
     next_step_prompt = eval_result.get("next_step_prompt")
     next_suggested_grammar = str(eval_result.get("suggested_grammar") or "").strip()
-    if next_suggested_grammar:
+    if next_suggested_grammar and not is_step6_checkpoint_pre:
         srs.record_used_grammar(next_suggested_grammar, save_now=False)
 
     error_events = srs.record_error_patterns(
@@ -6139,22 +6607,19 @@ async def _evaluate_and_save_practice(
         1 for m in lt_matches if m.get("category") in ("TYPOS", "CONFUSED_WORDS", "GRAMMAR")
     )
     effective_error_count = max(len(error_patterns or []), verified_lt_count)
+    was_grammar_shown_for_current_step = False
+    if session_type == "morning_new_terms":
+        was_grammar_shown_for_current_step = cur_step_pre in (2, 4, 6, 7)
+    elif session_type in ("intraday_check", "nightly_review"):
+        was_grammar_shown_for_current_step = (cur_total_pre <= 3) or (cur_step_pre % 2 == 0)
+    elif session_type in ("weekend_rewrite", "weekend_prepositions", "weekend_production"):
+        was_grammar_shown_for_current_step = True
+
     srs.record_writing_telemetry(
         text_for_analysis=(user_text or transcription or ""),
         writing_metrics=writing_metrics,
         error_count=effective_error_count,
-        grammar_suggested=(
-            session_type
-            in {
-                "morning_new_terms",
-                "intraday_check",
-                "nightly_review",
-                "weekend_rewrite",
-                "weekend_prepositions",
-                "weekend_production",
-                "fluency_sprint",
-            }
-        ),
+        grammar_suggested=was_grammar_shown_for_current_step,
         grammar_bonus_used=grammar_bonus_used,
         save_now=False,
     )
@@ -6172,6 +6637,7 @@ async def _evaluate_and_save_practice(
             passed=passed,
             is_intraday=is_intraday,
             rating=rating,
+            save_now=False,
         )
         if updated_rec:
             old_i = updated_rec.get("old_interval_days", 1)
@@ -6191,11 +6657,15 @@ async def _evaluate_and_save_practice(
                 )
                 srs_updates_plain.append(f"• {term_upper}: short cycle {new_i}d (Next: {next_pretty}){leech_tag}")
 
+    if not srs_updates_lines:
+        srs.record_daily_activity("reviews", count=1, save_now=False)
+
     srs.record_practice_interaction(
         user_text=user_text,
         transcription=transcription,
         evaluations=evaluations,
         feedback_message=feedback_message,
+        save_now=False,
     )
 
     azure_pron_result: dict[str, Any] | None = None
@@ -6279,6 +6749,18 @@ async def _evaluate_and_save_practice(
         save_now=False,
     )
 
+    if active_challenge and cur_step < cur_total and session_type != "shadowing_drill" and not str(next_step_prompt or "").strip():
+        next_step_prompt = tutor.build_skip_step_prompt(
+            active_challenge,
+            recent_grammars=srs.get_recent_grammars(),
+            term_records=srs.data.get("terms"),
+            grammar_bank=srs.get_grammar_bank(),
+        )
+        if not next_suggested_grammar:
+            next_suggested_grammar = str(getattr(tutor, "_last_picked_grammar", "") or "").strip()
+            if next_suggested_grammar and not (session_type == "morning_new_terms" and cur_step == 6 and cur_total == 7):
+                srs.record_used_grammar(next_suggested_grammar, save_now=False)
+
     combined_next_html, next_audio_spec, next_ref_text = (
         _extract_next_step_bundle(active_challenge, next_step_prompt)
         if (active_challenge and cur_step < cur_total)
@@ -6297,6 +6779,7 @@ async def _evaluate_and_save_practice(
             combined_next_html,
             pending_grammar=next_suggested_grammar or None,
             pending_archetype=str(eval_result.get("challenge_archetype") or "").strip() or None,
+            save_now=False,
         )
         final_choice_html = _build_final_step_choice_prompt(active_challenge.get("target_terms"))
         has_next = True
@@ -6307,6 +6790,7 @@ async def _evaluate_and_save_practice(
                 used_grammar=next_suggested_grammar or None,
                 used_archetype=str(eval_result.get("challenge_archetype") or "").strip() or None,
                 next_reference_text=next_ref_text,
+                save_now=False,
             )
             if active_challenge
             else None
@@ -6320,20 +6804,7 @@ async def _evaluate_and_save_practice(
     elif has_next:
         parts.append(f"\n<!-- SPLIT -->\n{combined_next_html}")
     else:
-        if session_type == "morning_new_terms":
-            session_label = "DAILY VOCABULARY"
-        elif session_type == "fluency_sprint":
-            session_label = "FLUENCY SPRINT"
-        elif session_type == "shadowing_drill":
-            session_label = "SHADOWING DRILL"
-        elif session_type == "connected_speech":
-            session_label = "CONNECTED SPEECH"
-        elif session_type == "micro_debate":
-            session_label = "HOT TAKE MICRO-DEBATE"
-        elif session_type == "bug_hunt":
-            session_label = "HUNT YOUR OWN BUG"
-        else:
-            session_label = "PRACTICE SESSION"
+        session_label = _DESKTOP_SESSION_TITLES.get(session_type, "PRACTICE SESSION").upper()
         completion_html = _build_workout_completed_html(
             session_label=session_label,
             streak_days=streak_days,
@@ -6385,8 +6856,10 @@ async def _evaluate_and_save_practice(
             "toast_msg": toast_msg,
             "c1_upgrade_text": c1_upgrade_text,
         },
-        save_now=True,
+        save_now=False,
     )
+    srs.save(sync_cloud=False)
+    await asyncio.to_thread(srs.flush_cloud)
     return {
         "parts": parts,
         "feedback_html": feedback_block_html,
@@ -6400,6 +6873,116 @@ async def _evaluate_and_save_practice(
         "toast_msg": toast_msg,
         "c1_upgrade_id": c1_upgrade_id,
     }
+
+
+async def _send_practice_response_telegram(
+    bot: Bot,
+    chat_id: int,
+    res: dict[str, Any],
+    *,
+    user_message_id: int | None = None,
+) -> None:
+    """Envía a Telegram feedback, audio C1, paso siguiente o celebración usando el resultado de evaluación."""
+    if user_message_id and res.get("reaction_emoji"):
+        await _react_to_message(bot, chat_id, user_message_id, res["reaction_emoji"])
+    if res.get("invalid_attempt"):
+        await send_long_message(
+            bot,
+            chat_id,
+            "\n\n".join(res.get("parts") or []),
+            reply_markup=get_challenge_keyboard() if res.get("has_next") else None,
+        )
+        return
+    c1_uid = str(res.get("c1_upgrade_id") or "").strip()
+    c1_markup = (
+        InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("🔊 Audio C1 Upgrade", callback_data=f"c1audio:{c1_uid}"),
+                    InlineKeyboardButton("🔊 Pronounce Terms", callback_data="action_pronounce"),
+                ]
+            ]
+        )
+        if c1_uid
+        else None
+    )
+    fin_effect = _TG_FIRE_EFFECT_ID if res.get("reaction_emoji") == "🔥" else _TG_CELEBRATION_EFFECT_ID
+    fb_html = str(res.get("feedback_html") or "").strip()
+    nxt_html = str(res.get("next_step_html") or "").strip()
+    joined_all = "\n\n".join(res.get("parts") or [])
+    split_chunks = [c.strip() for c in joined_all.split("<!-- SPLIT -->") if c.strip()]
+    if res.get("awaiting_final_choice"):
+        if fb_html:
+            await send_long_message(bot, chat_id, fb_html, reply_markup=c1_markup)
+        await send_long_message(
+            bot,
+            chat_id,
+            str(res.get("final_choice_html") or _build_final_step_choice_prompt()),
+            reply_markup=_get_final_step_choice_keyboard(),
+        )
+    elif res.get("has_next"):
+        if fb_html and nxt_html:
+            await send_long_message(bot, chat_id, fb_html, reply_markup=c1_markup)
+            await send_long_message(
+                bot,
+                chat_id,
+                nxt_html,
+                reply_markup=get_challenge_keyboard(),
+            )
+        elif len(split_chunks) >= 2 and c1_markup:
+            await send_long_message(
+                bot,
+                chat_id,
+                "\n<!-- SPLIT -->\n".join(split_chunks[:-1]),
+                reply_markup=c1_markup,
+            )
+            await send_long_message(
+                bot,
+                chat_id,
+                split_chunks[-1],
+                reply_markup=get_challenge_keyboard(),
+            )
+        else:
+            await send_long_message(
+                bot,
+                chat_id,
+                joined_all,
+                reply_markup=get_challenge_keyboard(),
+            )
+        await _send_deferred_audio(bot, chat_id, res.get("next_audio"))
+    else:
+        done_markup = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("⚡ Flash 5x", callback_data="flash_quick"),
+                    InlineKeyboardButton("📊 Progress Chart", callback_data="chart_refresh"),
+                ]
+            ]
+        )
+        if len(split_chunks) >= 2:
+            await send_long_message(
+                bot,
+                chat_id,
+                "\n<!-- SPLIT -->\n".join(split_chunks[:-1]),
+                reply_markup=c1_markup,
+            )
+            await _send_celebration_html(
+                bot,
+                chat_id,
+                split_chunks[-1],
+                effect_id=fin_effect,
+                disable_notification=False,
+                reply_markup=done_markup,
+            )
+        else:
+            await _send_celebration_html(
+                bot,
+                chat_id,
+                joined_all,
+                effect_id=fin_effect,
+                disable_notification=False,
+                reply_markup=done_markup,
+            )
 
 
 async def handle_user_practice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -6459,153 +7042,57 @@ async def handle_user_practice(update: Update, context: ContextTypes.DEFAULT_TYP
 
     audio_bytes: bytes | None = None
     voice_duration: int = 0
-
-    if update.message.voice or update.message.audio:
-        status_msg = await update.message.reply_text(
-            "Analyzing your voice response...",
-            disable_notification=True,
-        )
-        media = update.message.voice or update.message.audio
-        voice_duration = int(getattr(media, "duration", 0) or 0)
-        tg_file = await context.bot.get_file(media.file_id)
-        raw_bytearray = await tg_file.download_as_bytearray()
-        audio_bytes = bytes(raw_bytearray)
-    else:
-        status_msg = await update.message.reply_text(
-            "Evaluating your response...",
-            disable_notification=True,
-        )
+    is_audio_msg = bool(update.message.voice or update.message.audio)
+    status_msg = await update.message.reply_text(
+        "Analyzing your voice response..." if is_audio_msg else "Evaluating your response...",
+        disable_notification=True,
+    )
 
     try:
+        if is_audio_msg:
+            media = update.message.voice or update.message.audio
+            voice_duration = int(getattr(media, "duration", 0) or 0)
+            tg_file = await context.bot.get_file(media.file_id)
+            raw_bytearray = await tg_file.download_as_bytearray()
+            audio_bytes = bytes(raw_bytearray)
+
         res = await _evaluate_and_save_practice(
             user_text=user_text,
             audio_bytes=audio_bytes,
             voice_duration=voice_duration,
         )
-        await status_msg.delete()
-        if res.get("reaction_emoji"):
-            await _react_to_message(
-                context.bot,
-                update.effective_chat.id,
-                update.message.message_id,
-                res["reaction_emoji"],
-            )
-        c1_uid = str(res.get("c1_upgrade_id") or "").strip()
-        c1_markup = (
-            InlineKeyboardMarkup(
-                [
-                    [
-                        InlineKeyboardButton("🔊 Audio C1 Upgrade", callback_data=f"c1audio:{c1_uid}"),
-                        InlineKeyboardButton("🔊 Pronounce Terms", callback_data="action_pronounce"),
-                    ]
-                ]
-            )
-            if c1_uid
-            else None
+        context.user_data.pop("pending_retry_eval", None)
+        try:
+            await status_msg.delete()
+        except Exception:
+            pass
+        await _send_practice_response_telegram(
+            context.bot,
+            update.effective_chat.id,
+            res,
+            user_message_id=update.message.message_id,
         )
-        fin_effect = _TG_FIRE_EFFECT_ID if res.get("reaction_emoji") == "🔥" else _TG_CELEBRATION_EFFECT_ID
-        fb_html = str(res.get("feedback_html") or "").strip()
-        nxt_html = str(res.get("next_step_html") or "").strip()
-        joined_all = "\n\n".join(res["parts"])
-        split_chunks = [c.strip() for c in joined_all.split("<!-- SPLIT -->") if c.strip()]
-        if res.get("awaiting_final_choice"):
-            if fb_html:
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    fb_html,
-                    reply_markup=c1_markup,
-                )
-            await send_long_message(
-                context.bot,
-                update.effective_chat.id,
-                str(res.get("final_choice_html") or _build_final_step_choice_prompt()),
-                reply_markup=_get_final_step_choice_keyboard(),
-            )
-        elif res["has_next"]:
-            if fb_html and nxt_html:
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    fb_html,
-                    reply_markup=c1_markup,
-                )
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    nxt_html,
-                    reply_markup=get_challenge_keyboard(),
-                )
-            elif len(split_chunks) >= 2 and c1_markup:
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    "\n<!-- SPLIT -->\n".join(split_chunks[:-1]),
-                    reply_markup=c1_markup,
-                )
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    split_chunks[-1],
-                    reply_markup=get_challenge_keyboard(),
-                )
-            else:
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    joined_all,
-                    reply_markup=get_challenge_keyboard(),
-                )
-            await _send_deferred_audio(context.bot, update.effective_chat.id, res.get("next_audio"))
-        else:
-            done_markup = InlineKeyboardMarkup(
-                [
-                    [
-                        InlineKeyboardButton("⚡ Flash 5x", callback_data="flash_quick"),
-                        InlineKeyboardButton("📊 Progress Chart", callback_data="chart_refresh"),
-                    ]
-                ]
-            )
-            if len(split_chunks) >= 2:
-                await send_long_message(
-                    context.bot,
-                    update.effective_chat.id,
-                    "\n<!-- SPLIT -->\n".join(split_chunks[:-1]),
-                    reply_markup=c1_markup,
-                )
-                await _send_celebration_html(
-                    context.bot,
-                    update.effective_chat.id,
-                    split_chunks[-1],
-                    effect_id=fin_effect,
-                    disable_notification=False,
-                    reply_markup=done_markup,
-                )
-            else:
-                await _send_celebration_html(
-                    context.bot,
-                    update.effective_chat.id,
-                    joined_all,
-                    effect_id=fin_effect,
-                    disable_notification=False,
-                    reply_markup=done_markup,
-                )
     except Exception as exc:
         logger.exception("Error evaluando respuesta del usuario: %s", exc)
-        context.user_data["pending_retry_eval"] = {
-            "user_text": user_text,
-            "audio_bytes": audio_bytes,
-            "voice_duration": voice_duration,
-        }
-        retry_markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔄 Reintentar evaluación", callback_data="retry_eval")]
-        ])
-        await status_msg.edit_text(
-            f"⚠️ <b>Los modelos de IA estuvieron ocupados durante los 5 min de reintentos.</b>\n\n"
-            f"<i>Tu respuesta quedó guardada intacta. Puedes pulsar abajo para reintentar la evaluación:</i>",
-            parse_mode="HTML",
-            reply_markup=retry_markup,
-        )
+        if audio_bytes is not None or user_text:
+            context.user_data["pending_retry_eval"] = {
+                "user_text": user_text,
+                "audio_bytes": audio_bytes,
+                "voice_duration": voice_duration,
+            }
+            retry_markup = InlineKeyboardMarkup([
+                [InlineKeyboardButton("🔄 Reintentar evaluación", callback_data="retry_eval")]
+            ])
+            await status_msg.edit_text(
+                "⚠️ <b>Los modelos de IA estuvieron ocupados durante los 5 min de reintentos.</b>\n\n"
+                "<i>Tu respuesta quedó guardada intacta. Puedes pulsar abajo para reintentar la evaluación:</i>",
+                parse_mode="HTML",
+                reply_markup=retry_markup,
+            )
+        else:
+            await status_msg.edit_text(
+                "⚠️ No se pudo descargar tu nota de voz. Reenvíala de nuevo por favor."
+            )
 
 
 # -----------------------------------------------------------------------------
@@ -6715,10 +7202,11 @@ async def post_init(application: Application) -> None:
         id="weekday_bug_hunt",
         replace_existing=True,
     )
-    # CHECK-IN SEMANAL DE TÉRMINOS DIFÍCILES (Viernes 07:40 PM — selección múltiple sin escribir)
+    # CHECK-IN SEMANAL DE TÉRMINOS DIFÍCILES (Viernes 07:40 PM hábiles — selección múltiple sin escribir)
     scheduler.add_job(
         job_friday_hard_terms_checkin,
         CronTrigger(day_of_week="fri", hour=19, minute=40, timezone=BOGOTA_TZ),
+        kwargs={"schedule_mode": "weekday"},
         args=[application],
         id="friday_hard_terms_checkin",
         replace_existing=True,
@@ -6842,6 +7330,7 @@ async def post_init(application: Application) -> None:
     scheduler.add_job(
         job_shadowing_drill,
         CronTrigger(day_of_week="sat", hour=10, minute=15, timezone=BOGOTA_TZ),
+        kwargs={"schedule_mode": "consolidation"},
         args=[application],
         id="weekend_shadowing_drill",
         replace_existing=True,
@@ -6983,6 +7472,35 @@ async def _global_error_handler(update: object, context: ContextTypes.DEFAULT_TY
     }
 
 
+def _is_authorized_telegram_update(update: Update) -> bool:
+    """Verifica que el mensaje/callback de Telegram pertenezca al usuario/chat propietario configurado."""
+    if not TELEGRAM_CHAT_ID:
+        return False
+    chat = update.effective_chat
+    user = update.effective_user
+    chat_ok = chat is not None and str(chat.id) == TELEGRAM_CHAT_ID
+    user_ok = user is not None and str(user.id) == TELEGRAM_CHAT_ID
+    return chat_ok or user_ok
+
+
+async def _enforce_telegram_auth(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if _is_authorized_telegram_update(update):
+        return
+    chat = update.effective_chat
+    user = update.effective_user
+    logger.warning(
+        "Acceso Telegram no autorizado bloqueado (chat_id=%s, user_id=%s).",
+        chat.id if chat else None,
+        user.id if user else None,
+    )
+    if update.callback_query:
+        try:
+            await update.callback_query.answer("Unauthorized.", show_alert=False)
+        except Exception:
+            pass
+    raise ApplicationHandlerStop
+
+
 def main() -> None:
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("Falta TELEGRAM_BOT_TOKEN en el archivo .env o variables de entorno.")
@@ -7000,6 +7518,7 @@ def main() -> None:
         .build()
     )
     app.add_error_handler(_global_error_handler)
+    app.add_handler(TypeHandler(Update, _enforce_telegram_auth), group=-1)
 
     app.add_handler(CommandHandler(["start", "help"], cmd_start))
     app.add_handler(CommandHandler("new", cmd_new))

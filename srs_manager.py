@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import difflib
+import functools
 import html
 import json
 import logging
@@ -16,6 +17,7 @@ import math
 import os
 import random
 import re
+import tempfile
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,17 +74,28 @@ _DISCOURSE_CONNECTORS = (
 GIST_FILENAME = "srs_data.json"
 
 
+def _synchronized(method):
+    """Serializa el acceso a `SRSManager.data` con `RLock` entre hilos HTTP y corrutinas."""
+
+    @functools.wraps(method)
+    def _wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return _wrapper
+
+
 class SRSManager:
     """Administra la memoria a largo plazo de términos C1 y el estado del reto activo."""
 
     @staticmethod
     def _sentence_case(text: Any) -> str:
-        """Normaliza a minúsculas conservando la primera letra en mayúscula (y el pronombre inglés 'I')."""
-        s = " ".join(str(text or "").split()).strip().lower()
+        """Normaliza a mayúscula inicial conservando nombres propios, siglas y el pronombre inglés 'I'."""
+        s = " ".join(str(text or "").split()).strip()
         if not s:
             return ""
         s = re.sub(r"(^|[\s(\"'“‘\[])i(?=$|[\s.,!?;:\)\"'”’\]])", r"\1I", s)
-        s = re.sub(r"(^|[\s(\"'“‘\[])i('(m|ve|ll|d))\b", r"\1I\2", s)
+        s = re.sub(r"(^|[\s(\"'“‘\[])i('(m|ve|ll|d))\b", r"\1I\2", s, flags=re.IGNORECASE)
         if not re.match(r"^\[\s*_+\s*\]", s):
             m = re.search(r"[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]", s)
             if m:
@@ -138,9 +151,9 @@ class SRSManager:
             prev = ema.get(key)
             ema[key] = round(value if prev is None else (float(prev) * (1.0 - alpha) + value * alpha), 2)
 
-    def __init__(self, storage_path: str = "srs_data.json") -> None:
-        self.storage_path = Path(storage_path)
-        self.data: dict[str, Any] = {
+    @classmethod
+    def _default_data_template(cls) -> dict[str, Any]:
+        return {
             "terms": {},  # key: term.lower() -> dict con metadatos SRS
             "custom_queue": [],  # palabras agregadas por el usuario para estudiar progresivamente
             "custom_topics": [],  # banco de temas agregados por el usuario para lecturas aleatorias (/topic)
@@ -155,14 +168,65 @@ class SRSManager:
             "recent_grammars": [],  # últimas 42 estructuras gramaticales B2/C1/C2 sugeridas (anti-repetición)
             "connector_subtype_idx": 0,  # sub-rotación interna: Sentence Starter -> Linking -> Discourse Marker
             "new_category_deck": [],  # mazo barajado persistente para /new (garantiza estudiar 100% de las 10 categorías)
-            "street_category_deck": [],  # mazo barajado persistente para /street (garantiza 100% de las 11 categorías incl. 🟡 y 🔴)
+            "street_category_deck": [],  # mazo barajado persistente para /street (garantiza 100% de categorías incl. 🟡 y 🔴)
             "daily_activity": {},  # conteo diario YYYY-MM-DD para /stats y /chart (últimos 60 días)
             "hard_checkin": None,  # sesión interactiva del check-in semanal de términos difíciles (/hard)
             "error_bank": {},  # banco contrastivo ES->EN de errores recurrentes detectados
-            "skill_tracker": self._default_skill_tracker(),  # métricas CAF, EMA y progreso longitudinal
+            "skill_tracker": cls._default_skill_tracker(),  # métricas CAF, EMA y progreso longitudinal
             "history_log": [],  # resumen de sesiones recientes
             "streak": {"current": 0, "best": 0, "last_date": ""},
         }
+
+    @classmethod
+    def _normalize_loaded_data(cls, loaded: Any) -> dict[str, Any] | None:
+        """Valida la estructura cargada, rellena claves faltantes y normaliza claves de términos a minúsculas."""
+        if not isinstance(loaded, dict):
+            return None
+        raw_terms = loaded.get("terms")
+        if not isinstance(raw_terms, dict):
+            return None
+
+        base = cls._default_data_template()
+        for k, v in loaded.items():
+            if k != "terms":
+                base[k] = v
+
+        norm_terms: dict[str, dict[str, Any]] = {}
+        for raw_k, rec in raw_terms.items():
+            if not isinstance(rec, dict):
+                continue
+            term_display = str(rec.get("term") or raw_k or "").strip()
+            norm_k = term_display.lower()
+            if not norm_k:
+                continue
+            rec_copy = dict(rec)
+            rec_copy["term"] = term_display
+            prev = norm_terms.get(norm_k)
+            if prev is None:
+                norm_terms[norm_k] = rec_copy
+            else:
+                prev_score = (int(prev.get("reviews_count", 0) or 0), str(prev.get("last_reviewed", "") or ""))
+                new_score = (int(rec_copy.get("reviews_count", 0) or 0), str(rec_copy.get("last_reviewed", "") or ""))
+                if new_score >= prev_score:
+                    norm_terms[norm_k] = rec_copy
+
+        base["terms"] = norm_terms
+        if not isinstance(base.get("streak"), dict):
+            base["streak"] = {"current": 0, "best": 0, "last_date": ""}
+        return base
+
+    def _has_cloud_backend(self) -> bool:
+        return bool((self.gist_id and self.github_token) or self._gsheet is not None)
+
+    def __init__(self, storage_path: str = "srs_data.json") -> None:
+        self._lock = threading.RLock()
+        self._cloud_lock = threading.Lock()
+        self._save_seq = 0
+        self._last_uploaded_seq = 0
+        self._pending_cloud_payload: str | None = None
+        self._pending_cloud_seq = 0
+        self.storage_path = Path(storage_path)
+        self.data: dict[str, Any] = self._default_data_template()
         self.gist_id = os.getenv("GITHUB_GIST_ID", "").strip()
         self.github_token = os.getenv("GITHUB_TOKEN", "").strip()
         self.last_sync_status = "init"
@@ -248,70 +312,155 @@ class SRSManager:
         }
 
     def load(self) -> None:
-        """Carga los datos desde GitHub Gist, Google Sheets o el archivo JSON local."""
-        # 1. Intentar cargar desde GitHub Gist privado
-        if self.gist_id and self.github_token:
-            try:
-                resp = requests.get(
-                    f"https://api.github.com/gists/{self.gist_id}",
-                    headers=self._gist_headers(),
-                    timeout=15,
-                )
-                if resp.status_code == 200:
-                    files = resp.json().get("files", {})
-                    if GIST_FILENAME in files and files[GIST_FILENAME].get("content"):
-                        loaded = json.loads(files[GIST_FILENAME]["content"])
-                        if isinstance(loaded, dict) and "terms" in loaded:
-                            self.data = loaded
+        """Carga los datos desde GitHub Gist, Google Sheets o el archivo JSON local de forma segura y thread-safe."""
+        with self._cloud_lock:
+            gist_configured = bool(self.gist_id and self.github_token)
+            gsheet_configured = self._gsheet is not None
+            cloud_configured = gist_configured or gsheet_configured
+            cloud_failed = False
+
+            # 1. Intentar cargar desde GitHub Gist privado
+            if gist_configured:
+                try:
+                    resp = requests.get(
+                        f"https://api.github.com/gists/{self.gist_id}",
+                        headers=self._gist_headers(),
+                        timeout=15,
+                    )
+                    if resp.status_code == 200:
+                        files = resp.json().get("files", {})
+                        f_info = files.get(GIST_FILENAME)
+                        if isinstance(f_info, dict):
+                            content = f_info.get("content") or ""
+                            if f_info.get("truncated") and f_info.get("raw_url"):
+                                raw_resp = requests.get(
+                                    str(f_info["raw_url"]),
+                                    headers=self._gist_headers(),
+                                    timeout=15,
+                                )
+                                if raw_resp.status_code == 200:
+                                    content = raw_resp.text
+                            if content:
+                                loaded = self._normalize_loaded_data(json.loads(content))
+                                if loaded is not None:
+                                    with self._lock:
+                                        self.data = loaded
+                                        self.last_sync_status = f"OK (Gist loaded {self._now_iso()})"
+                                    logger.info(
+                                        "Datos SRS cargados desde GitHub Gist (%d términos).",
+                                        len(loaded.get("terms", {})),
+                                    )
+                                    return
+                    cloud_failed = True
+                    with self._lock:
+                        self.last_sync_status = f"WARN (Gist HTTP {resp.status_code} on load)"
+                except Exception as exc:
+                    cloud_failed = True
+                    with self._lock:
+                        self.last_sync_status = f"ERR (Gist load: {exc})"
+                    logger.warning("Error leyendo GitHub Gist (%s). Intentando alternativa.", exc)
+
+            # 2. Intentar cargar desde Google Sheets
+            if gsheet_configured and self._gsheet is not None:
+                try:
+                    raw = self._gsheet.acell("A1").value
+                    if raw:
+                        loaded = self._normalize_loaded_data(json.loads(raw))
+                        if loaded is not None:
+                            with self._lock:
+                                self.data = loaded
+                                self.last_sync_status = f"OK (Sheets loaded {self._now_iso()})"
                             logger.info(
-                                "Datos SRS cargados desde GitHub Gist (%d términos).",
-                                len(self.data.get("terms", {})),
+                                "Datos SRS cargados desde Google Sheets (%d términos).",
+                                len(loaded.get("terms", {})),
                             )
                             return
-            except Exception as exc:
-                logger.warning("Error leyendo GitHub Gist (%s). Intentando alternativa.", exc)
+                except Exception as exc:
+                    cloud_failed = True
+                    with self._lock:
+                        self.last_sync_status = f"ERR (Sheets load: {exc})"
+                    logger.warning("Error leyendo Google Sheets (%s). Intentando JSON local.", exc)
 
-        # 2. Intentar cargar desde Google Sheets
-        if self._gsheet is not None:
-            try:
-                raw = self._gsheet.acell("A1").value
-                if raw:
-                    self.data = json.loads(raw)
-                    logger.info("Datos SRS cargados desde Google Sheets (%d términos).", len(self.data.get("terms", {})))
-                    return
-            except Exception as exc:
-                logger.warning("Error leyendo Google Sheets (%s). Intentando JSON local.", exc)
+            # 3. Cargar desde JSON local
+            if self.storage_path.exists():
+                try:
+                    with open(self.storage_path, "r", encoding="utf-8") as f:
+                        loaded = self._normalize_loaded_data(json.load(f))
+                        if loaded is not None:
+                            with self._lock:
+                                self.data = loaded
+                                if not cloud_configured:
+                                    self.last_sync_status = f"Local JSON ({self._now_iso()})"
+                                elif cloud_failed:
+                                    self.last_sync_status = f"WARN (local fallback {self._now_iso()})"
+                    logger.info("Datos SRS cargados desde %s (%d términos).", self.storage_path, len(self.data["terms"]))
+                except Exception as exc:
+                    logger.error("Error cargando %s: %s", self.storage_path, exc)
+            elif not (cloud_configured and cloud_failed):
+                # Solo inicializa archivo/nube si no hubo fallo transitorio al leer nube remota
+                self.save()
 
-        # 3. Cargar desde JSON local
-        if self.storage_path.exists():
-            try:
-                with open(self.storage_path, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                    if isinstance(loaded, dict) and "terms" in loaded:
-                        self.data = loaded
-                logger.info("Datos SRS cargados desde %s (%d términos).", self.storage_path, len(self.data["terms"]))
-            except Exception as exc:
-                logger.error("Error cargando %s: %s", self.storage_path, exc)
-        else:
-            self.save()
-
-    def save(self) -> None:
-        """Guarda los datos en JSON local al instante y sincroniza con la nube en segundo plano."""
-        payload_pretty = json.dumps(self.data, ensure_ascii=False, indent=2)
-
+    def _write_local_atomic(self, payload_pretty: str) -> None:
+        tmp_path: Path | None = None
         try:
-            tmp_path = self.storage_path.with_suffix(".tmp")
-            with open(tmp_path, "w", encoding="utf-8") as f:
+            self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, raw_tmp = tempfile.mkstemp(
+                dir=str(self.storage_path.parent),
+                prefix=f".{self.storage_path.name}.",
+                suffix=".tmp",
+            )
+            tmp_path = Path(raw_tmp)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(payload_pretty)
+                f.flush()
+                os.fsync(f.fileno())
             tmp_path.replace(self.storage_path)
+            tmp_path = None
         except Exception as exc:
             logger.error("Error guardando JSON local: %s", exc)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
 
-        if (self.gist_id and self.github_token) or self._gsheet is not None:
-            # Sincronizar de inmediato en el mismo hilo para asegurar consistencia
-            self._sync_cloud(payload_pretty)
+    def save(self, *, sync_cloud: bool = True) -> None:
+        """Guarda los datos en JSON local atómicamente y opcionalmente sincroniza con la nube."""
+        with self._lock:
+            payload_pretty = json.dumps(self.data, ensure_ascii=False, indent=2)
+            self._write_local_atomic(payload_pretty)
+            self._save_seq += 1
+            self._pending_cloud_payload = payload_pretty
+            self._pending_cloud_seq = self._save_seq
+            if not self._has_cloud_backend():
+                self.last_sync_status = f"Local JSON ({self._now_iso()})"
 
-    def _sync_cloud(self, payload_pretty: str) -> None:
+        if sync_cloud and self._has_cloud_backend():
+            self.flush_cloud()
+
+    def flush_cloud(self) -> None:
+        """Sube a GitHub Gist / Google Sheets el último snapshot pendiente sin mantener `_lock` durante la red."""
+        if not self._has_cloud_backend():
+            return
+        with self._lock:
+            if self._pending_cloud_payload is None:
+                self._pending_cloud_payload = json.dumps(self.data, ensure_ascii=False, indent=2)
+                self._save_seq += 1
+                self._pending_cloud_seq = self._save_seq
+            if self._last_uploaded_seq >= self._save_seq:
+                return
+
+        with self._cloud_lock:
+            with self._lock:
+                if self._last_uploaded_seq >= self._save_seq:
+                    return
+                latest_payload = self._pending_cloud_payload or json.dumps(self.data, ensure_ascii=False, indent=2)
+                latest_seq = self._pending_cloud_seq or self._save_seq
+            ok = self._sync_cloud(latest_payload)
+            if ok:
+                with self._lock:
+                    self._last_uploaded_seq = max(self._last_uploaded_seq, latest_seq)
+
+    def _sync_cloud(self, payload_pretty: str) -> bool:
+        ok = True
         if self.gist_id and self.github_token:
             try:
                 resp = requests.patch(
@@ -321,19 +470,32 @@ class SRSManager:
                     timeout=15,
                 )
                 if resp.status_code != 200:
-                    self.last_sync_status = f"HTTP {resp.status_code}"
+                    ok = False
+                    with self._lock:
+                        self.last_sync_status = f"HTTP {resp.status_code}"
                     logger.warning("GitHub Gist devolvió HTTP %d al guardar.", resp.status_code)
                 else:
-                    self.last_sync_status = f"OK ({self._now_iso()})"
+                    with self._lock:
+                        self.last_sync_status = f"OK ({self._now_iso()})"
             except Exception as exc:
-                self.last_sync_status = f"ERR: {exc}"
+                ok = False
+                with self._lock:
+                    self.last_sync_status = f"ERR: {exc}"
                 logger.warning("No se pudo sincronizar con GitHub Gist: %s", exc)
 
         if self._gsheet is not None:
             try:
                 self._gsheet.update_acell("A1", payload_pretty)
+                if not (self.gist_id and self.github_token):
+                    with self._lock:
+                        self.last_sync_status = f"OK (Sheets {self._now_iso()})"
             except Exception as exc:
+                ok = False
+                if not (self.gist_id and self.github_token):
+                    with self._lock:
+                        self.last_sync_status = f"ERR (Sheets: {exc})"
                 logger.warning("No se pudo sincronizar con Google Sheets: %s", exc)
+        return ok
 
     # -------------------------------------------------------------------------
     # Operaciones del Algoritmo FSRS (Free Spaced Repetition Scheduler) + Leeches
@@ -341,16 +503,16 @@ class SRSManager:
     @staticmethod
     def _ensure_fsrs_fields(record: dict[str, Any]) -> None:
         """Migra sin pérdida cualquier tarjeta existente al esquema FSRS."""
-        old_interval = max(1, int(record.get("interval_days", 1)))
-        if "stability" not in record:
+        old_interval = max(1, int(record.get("interval_days", 1) or 1))
+        if "stability" not in record or record.get("stability") is None:
             record["stability"] = float(old_interval)
-        if "difficulty" not in record:
-            fails = int(record.get("fail_count", 0))
+        if "difficulty" not in record or record.get("difficulty") is None:
+            fails = int(record.get("fail_count", 0) or 0)
             record["difficulty"] = min(10.0, max(1.0, 5.0 + fails * 0.6))
-        if "lapses" not in record:
-            record["lapses"] = int(record.get("fail_count", 0))
+        if "lapses" not in record or record.get("lapses") is None:
+            record["lapses"] = int(record.get("fail_count", 0) or 0)
         if "is_leech" not in record:
-            record["is_leech"] = int(record.get("fail_count", 0)) >= 3 or int(record.get("lapses", 0)) >= 3
+            record["is_leech"] = int(record.get("fail_count", 0) or 0) >= 3 or int(record.get("lapses", 0) or 0) >= 3
         if "practiced_in_intro" not in record:
             record["practiced_in_intro"] = True
 
@@ -379,18 +541,19 @@ class SRSManager:
         d_next = min(10.0, max(1.0, round(d_next, 2)))
 
         if r_grade == 1:
-            # Lapse / fallo: reduce estabilidad y reinicia intervalo a 1 día
-            new_s = max(1.0, round(0.45 * math.pow(s, 0.75), 2))
+            # Lapse / fallo: reduce estabilidad sin rebote extremo en tarjetas maduras y reinicia a 1 día
+            new_s = max(1.0, min(5.0, round(0.35 * math.pow(s, 0.55), 2)))
             return new_s, d_next, 1
 
         # Ganancia de estabilidad tras recuerdo exitoso (Hard/Good/Easy)
         hard_penalty = 0.75 if r_grade == 2 else 1.0
         easy_bonus = 1.35 if r_grade == 4 else 1.0
+        eff_retrievability = min(0.96, retrievability) if t == 0 else retrievability
         factor = (
             math.exp(1.1)
             * (11.0 - d_next)
             * math.pow(s, -0.15)
-            * (math.exp(0.95 * (1.0 - retrievability)) - 1.0)
+            * (math.exp(0.95 * (1.0 - eff_retrievability)) - 1.0)
             * hard_penalty
             * easy_bonus
         )
@@ -398,6 +561,7 @@ class SRSManager:
         next_interval = max(1, min(180, round(new_s)))
         return new_s, d_next, next_interval
 
+    @_synchronized
     def add_new_terms(self, terms_list: list[dict[str, str]]) -> list[dict[str, Any]]:
         """
         Registra nuevos términos introducidos en la sesión de la mañana.
@@ -451,14 +615,41 @@ class SRSManager:
                 "fail_count": 0,
                 "user_flagged_hard": False,
             }
+            existing_rec = self.data["terms"].get(key)
+            if isinstance(existing_rec, dict):
+                # Nunca borrar el historial FSRS existente si el LLM repitió un término tras los reintentos
+                for preserve_k in (
+                    "date_introduced",
+                    "last_reviewed",
+                    "interval_days",
+                    "old_interval_days",
+                    "stability",
+                    "difficulty",
+                    "lapses",
+                    "is_leech",
+                    "next_review_date",
+                    "status",
+                    "reviews_count",
+                    "success_count",
+                    "fail_count",
+                    "weakness_streak",
+                    "quiz_attempts",
+                    "quiz_fails",
+                    "user_flagged_hard",
+                    "flagged_hard_date",
+                ):
+                    if preserve_k in existing_rec:
+                        record[preserve_k] = existing_rec[preserve_k]
+            else:
+                added_records.append(record)
             self.data["terms"][key] = record
-            added_records.append(record)
 
         if added_records:
             self.record_daily_activity("new_terms", count=len(added_records), save_now=False)
         self.save()
         return added_records
 
+    @_synchronized
     def update_term_review(
         self,
         term: str,
@@ -466,20 +657,28 @@ class SRSManager:
         is_intraday: bool = False,
         rating: int | None = None,
         save_now: bool = True,
+        log_activity: bool = True,
     ) -> dict[str, Any] | None:
         """
         Actualiza el intervalo FSRS de un término tras evaluar la respuesta del usuario:
         - Soporta rating graduado 1..4 (`1=Again, 2=Hard, 3=Good, 4=Easy`) o booleano `passed`.
+        - Evita inflación doble/triple en el mismo día (`elapsed_days == 0`) y Día 0.
         - Registra `is_leech` cuando `fail_count >= 3` o `lapses >= 3`.
         """
-        key = term.strip().lower()
+        key = str(term or "").strip().lower()
+        if not key:
+            return None
         terms_map = self.data["terms"]
 
         if key not in terms_map:
+            matched_k = None
             for k in terms_map:
-                if k in key or key in k:
-                    key = k
+                kl = k.lower()
+                if kl == key or re.search(rf"\b{re.escape(kl)}\b", key) or re.search(rf"\b{re.escape(key)}\b", kl):
+                    matched_k = k
                     break
+            if matched_k is not None:
+                key = matched_k
             else:
                 today_init = datetime.now(BOGOTA_TZ).date().strftime("%Y-%m-%d")
                 terms_map[key] = {
@@ -506,7 +705,7 @@ class SRSManager:
         self._ensure_fsrs_fields(record)
         today = datetime.now(BOGOTA_TZ).date()
         today_str = today.strftime("%Y-%m-%d")
-        old_interval = int(record.get("interval_days", 1))
+        old_interval = int(record.get("interval_days", 1) or 1)
 
         effective_rating = (
             max(1, min(4, int(rating)))
@@ -516,30 +715,44 @@ class SRSManager:
         effective_passed = effective_rating >= 2
 
         try:
-            last_rev_date = datetime.strptime(record.get("last_reviewed", today_str), "%Y-%m-%d").date()
+            raw_last_rev = str(record.get("last_reviewed") or "").strip()
+            last_rev_date = datetime.strptime(raw_last_rev, "%Y-%m-%d").date() if raw_last_rev else today
             elapsed_days = max(0, (today - last_rev_date).days)
         except ValueError:
             elapsed_days = old_interval
 
-        if elapsed_days == 0 and not is_intraday:
-            elapsed_days = old_interval
-
-        record["reviews_count"] = int(record.get("reviews_count", 0)) + 1
+        record["reviews_count"] = int(record.get("reviews_count", 0) or 0) + 1
         record["practiced_in_intro"] = True
         record["last_reviewed"] = today_str
 
         if effective_passed:
-            record["success_count"] = int(record.get("success_count", 0)) + 1
-            record["weakness_streak"] = max(0, int(record.get("weakness_streak", 0)) - 1)
-            record["quiz_fails"] = max(0, int(record.get("quiz_fails", 0)) - 1)
+            record["success_count"] = int(record.get("success_count", 0) or 0) + 1
+            record["weakness_streak"] = max(0, int(record.get("weakness_streak", 0) or 0) - 1)
+            record["quiz_fails"] = max(0, int(record.get("quiz_fails", 0) or 0) - 1)
             if record["weakness_streak"] == 0 and effective_rating >= 3:
-                record["fail_count"] = max(0, int(record.get("fail_count", 0)) - 1)
-                record["lapses"] = max(0, int(record.get("lapses", 0)) - 1)
+                record["fail_count"] = max(0, int(record.get("fail_count", 0) or 0) - 1)
+                record["lapses"] = max(0, int(record.get("lapses", 0) or 0) - 1)
                 record["user_flagged_hard"] = False
-            if is_intraday and record.get("date_introduced") == today_str and old_interval == 1:
-                new_s = float(record.get("stability", 1.0))
-                new_d = float(record.get("difficulty", 5.0))
-                new_interval = 1
+
+            cur_next = str(record.get("next_review_date") or "").strip()
+            same_day_repeat = elapsed_days == 0
+            day0_intro = (record.get("date_introduced") == today_str and old_interval == 1)
+
+            if day0_intro or (same_day_repeat and cur_next > today_str):
+                # Día 0 o repaso ya promovido hoy (p.ej. Ronda 2 del mismo /review): no inflar intervalo otra vez hoy
+                cur_s = float(record.get("stability", 1.0) or 1.0)
+                cur_d = float(record.get("difficulty", 5.0) or 5.0)
+                d_adj = cur_d - 0.35 * (effective_rating - 3)
+                new_d = min(10.0, max(1.0, round(0.95 * d_adj + 0.05 * 5.0, 2)))
+                new_s = cur_s
+                if day0_intro:
+                    new_interval = 1
+                    new_status = "learning"
+                    next_date_str = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+                else:
+                    new_interval = old_interval
+                    next_date_str = cur_next
+                    new_status = str(record.get("status") or ("mastered" if new_interval >= 21 else ("reviewing" if new_interval >= 3 else "learning")))
             else:
                 new_s, new_d, new_interval = self._compute_fsrs_step(
                     record["stability"],
@@ -547,17 +760,17 @@ class SRSManager:
                     elapsed_days,
                     effective_rating,
                 )
-
-            if new_interval >= 21:
-                new_status = "mastered"
-            elif new_interval >= 3:
-                new_status = "reviewing"
-            else:
-                new_status = "learning"
+                next_date_str = (today + timedelta(days=new_interval)).strftime("%Y-%m-%d")
+                if new_interval >= 21:
+                    new_status = "mastered"
+                elif new_interval >= 3:
+                    new_status = "reviewing"
+                else:
+                    new_status = "learning"
         else:
-            record["fail_count"] = int(record.get("fail_count", 0)) + 1
-            record["lapses"] = int(record.get("lapses", 0)) + 1
-            record["weakness_streak"] = int(record.get("weakness_streak", 0)) + 1
+            record["fail_count"] = int(record.get("fail_count", 0) or 0) + 1
+            record["lapses"] = int(record.get("lapses", 0) or 0) + 1
+            record["weakness_streak"] = int(record.get("weakness_streak", 0) or 0) + 1
             new_s, new_d, new_interval = self._compute_fsrs_step(
                 record["stability"],
                 record["difficulty"],
@@ -565,21 +778,22 @@ class SRSManager:
                 1,
             )
             new_status = "learning"
+            next_date_str = (today + timedelta(days=new_interval)).strftime("%Y-%m-%d")
 
         record["stability"] = new_s
         record["difficulty"] = new_d
         record["last_rating"] = effective_rating
         record["is_leech"] = (
             new_status != "mastered"
-            and (int(record.get("fail_count", 0)) >= 3 or int(record.get("lapses", 0)) >= 3)
+            and (int(record.get("fail_count", 0) or 0) >= 3 or int(record.get("lapses", 0) or 0) >= 3)
         )
-        next_date_str = (today + timedelta(days=new_interval)).strftime("%Y-%m-%d")
         record["old_interval_days"] = old_interval
         record["interval_days"] = new_interval
         record["next_review_date"] = next_date_str
         record["status"] = new_status
 
-        self.record_daily_activity("reviews", count=1, save_now=False)
+        if log_activity:
+            self.record_daily_activity("reviews", count=1, save_now=False)
         if save_now:
             self.save()
         return record
@@ -605,6 +819,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Consultas de Selección de Términos para Sesiones Programadas
     # -------------------------------------------------------------------------
+    @_synchronized
     def get_all_existing_terms(self) -> list[str]:
         return [rec["term"] for rec in self.data["terms"].values()]
 
@@ -629,7 +844,7 @@ class SRSManager:
         for term in target_terms:
             key = str(term or "").strip().lower()
             if key:
-                counts[key] = int(counts.get(key, 0)) + 1
+                counts[key] = int(counts.get(key, 0) or 0) + 1
         self.data["weekend_coverage"] = cov
 
     def _pick_balanced_terms(
@@ -648,7 +863,7 @@ class SRSManager:
 
         def _priority_key(rec: dict[str, Any]) -> tuple[Any, ...]:
             key = str(rec.get("term", "")).strip().lower()
-            seen = int(seen_counts.get(key, 0))
+            seen = int(seen_counts.get(key, 0) or 0)
             weakness = self._term_weakness_score(rec)
             is_weak = weakness > 0
             reviewed_today = 0 if is_weak else (1 if rec.get("last_reviewed") == today_str else 0)
@@ -660,6 +875,7 @@ class SRSManager:
         candidates.sort(key=_priority_key)
         return candidates[:limit]
 
+    @_synchronized
     def get_today_morning_terms(self, limit: int = 3) -> list[dict[str, Any]]:
         today_str = self._today_str()
         all_terms = list(self.data["terms"].values())
@@ -673,6 +889,7 @@ class SRSManager:
         recent_pool = all_terms[: max(limit * 3, 6)]
         return self._pick_balanced_terms(recent_pool, limit)
 
+    @_synchronized
     def get_fluency_terms(self, limit: int = 3) -> list[dict[str, Any]]:
         """Selecciona términos ya conocidos (reviewing/mastered) para el entrenamiento de fluidez."""
         all_terms = list(self.data["terms"].values())
@@ -682,6 +899,7 @@ class SRSManager:
         pool = familiar if len(familiar) >= limit else all_terms
         return self._pick_balanced_terms(pool, limit)
 
+    @_synchronized
     def get_due_or_interleaved_terms(self, count: int = 2) -> list[dict[str, Any]]:
         today_str = self._today_str()
         all_terms = list(self.data["terms"].values())
@@ -742,9 +960,10 @@ class SRSManager:
 
         return selected
 
+    @_synchronized
     def get_weekly_terms(self, limit: int = 5) -> list[dict[str, Any]]:
         today = datetime.now(BOGOTA_TZ).date()
-        week_ago_str = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+        week_ago_str = (today - timedelta(days=6)).strftime("%Y-%m-%d")
         all_terms = list(self.data["terms"].values())
         weekly = [t for t in all_terms if t.get("date_introduced", "") >= week_ago_str]
         selected = self._pick_balanced_terms(weekly, limit, prefer_due=True)
@@ -754,6 +973,7 @@ class SRSManager:
             selected.extend(self._pick_balanced_terms(others, limit - len(selected), prefer_due=True))
         return selected[:limit]
 
+    @_synchronized
     def get_accumulated_terms(self, limit: int = 6) -> list[dict[str, Any]]:
         today = datetime.now(BOGOTA_TZ).date()
         ten_days_ago_str = (today - timedelta(days=10)).strftime("%Y-%m-%d")
@@ -773,9 +993,10 @@ class SRSManager:
             selected.extend(self._pick_balanced_terms(others, limit - len(selected), prefer_due=True))
         return selected[:limit]
 
+    @_synchronized
     def get_old_interleaving_terms(self, limit: int = 4) -> list[dict[str, Any]]:
         today = datetime.now(BOGOTA_TZ).date()
-        week_ago_str = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+        week_ago_str = (today - timedelta(days=6)).strftime("%Y-%m-%d")
         all_terms = list(self.data["terms"].values())
         if not all_terms:
             return []
@@ -786,6 +1007,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Cola Progresiva de Palabras del Usuario (/add)
     # -------------------------------------------------------------------------
+    @_synchronized
     def enqueue_custom_term(self, term: str) -> tuple[bool, str, int]:
         """
         Agrega una palabra a la cola progresiva con restricción estricta de duplicados
@@ -817,6 +1039,7 @@ class SRSManager:
         self.save()
         return True, "added", len(self.data["custom_queue"])
 
+    @_synchronized
     def pop_random_custom_terms(self, count: int) -> list[str]:
         """
         Extrae hasta `count` palabras de forma aleatoria de `custom_queue`
@@ -840,6 +1063,7 @@ class SRSManager:
         words = self.pop_random_custom_terms(1)
         return words[0] if words else None
 
+    @_synchronized
     def get_custom_queue(self) -> list[str]:
         queue = self.data.get("custom_queue")
         return queue if isinstance(queue, list) else []
@@ -847,6 +1071,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Banco de Temas de Lectura del Usuario (/topic) + Rotación y Quiz Lector
     # -------------------------------------------------------------------------
+    @_synchronized
     def enqueue_custom_topic(self, topic: str) -> int:
         """
         Guarda un tema propuesto por el usuario en el banco `custom_topics`.
@@ -860,10 +1085,12 @@ class SRSManager:
             self.save()
         return len(self.data["custom_topics"])
 
+    @_synchronized
     def get_custom_topics(self) -> list[str]:
         topics = self.data.get("custom_topics")
         return topics if isinstance(topics, list) else []
 
+    @_synchronized
     def remove_custom_topic(self, query: str) -> tuple[bool, str]:
         """Elimina un tema guardado de `custom_topics` (coincidencia exacta o parcial case-insensitive)."""
         topics = self.get_custom_topics()
@@ -884,10 +1111,12 @@ class SRSManager:
                 return True, str(removed)
         return False, ""
 
+    @_synchronized
     def get_last_reading_topic(self) -> str:
         topic = self.data.get("last_reading_topic")
         return topic if isinstance(topic, str) else ""
 
+    @_synchronized
     def get_recent_reading_topics(self) -> list[str]:
         raw = self.data.get("recent_reading_topics")
         items = [str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, list) else []
@@ -896,10 +1125,12 @@ class SRSManager:
             items.append(last_t)
         return items[-18:]
 
+    @_synchronized
     def get_recent_reading_terms(self) -> list[str]:
         terms = self.data.get("last_reading_terms")
         return [t for t in terms if isinstance(t, str)] if isinstance(terms, list) else []
 
+    @_synchronized
     def record_reading_history(self, topic: str, used_terms: list[str]) -> None:
         """Registra el tema (en ventana anti-repetición de 18) y términos usados en lecturas/listenings."""
         clean_topic = str(topic or "").strip()
@@ -918,10 +1149,12 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Anti-Repetición de Gramática B2/C1 y Rotación de Conectores (/new)
     # -------------------------------------------------------------------------
+    @_synchronized
     def get_recent_grammars(self) -> list[str]:
         raw = self.data.get("recent_grammars")
         return [str(g).strip() for g in raw if str(g).strip()] if isinstance(raw, list) else []
 
+    @_synchronized
     def record_used_grammar(self, grammar_label: str, save_now: bool = False) -> None:
         clean = str(grammar_label or "").strip()
         if not clean:
@@ -933,6 +1166,7 @@ class SRSManager:
         if save_now:
             self.save()
 
+    @_synchronized
     def get_next_connector_subtype(self, *, advance: bool = False, save_now: bool = False) -> str:
         """Devuelve el siguiente subtipo rotativo: Sentence Starter -> Linking / Transition Word -> Discourse Marker."""
         idx = int(self.data.get("connector_subtype_idx", 0) or 0)
@@ -953,6 +1187,7 @@ class SRSManager:
     def _deck_key_for_mode(mode: str) -> str:
         return "street_category_deck" if str(mode or "").strip().lower() in ("street", "raw") else "new_category_deck"
 
+    @_synchronized
     def peek_category_deck(self, mode: str, total_categories: int, count: int) -> list[int]:
         """
         Devuelve los próximos `count` índices únicos de categoría de forma aleatoria tipo shuffle-bag,
@@ -966,7 +1201,8 @@ class SRSManager:
         deck = [int(i) for i in raw if isinstance(i, int) and 0 <= i < total_categories] if isinstance(raw, list) else []
 
         needed = min(count, total_categories)
-        while len({x for x in deck[:needed]}) < needed:
+        # Limpiar duplicados consecutivos al frente antes de completar bolsas para garantizar terminación
+        while len(set(deck)) < needed:
             tail_in_use = list(deck)
             next_bag = list(range(total_categories))
             random.shuffle(next_bag)
@@ -985,9 +1221,15 @@ class SRSManager:
                 seen.add(idx)
             if len(picked) == needed:
                 break
-        self.data[key] = deck
+        # Normaliza el frente si había duplicados residuales para que consume_category_indices funcione determinísticamente
+        dedup_deck: list[int] = []
+        for idx in deck:
+            if idx not in dedup_deck or len(dedup_deck) >= total_categories:
+                dedup_deck.append(idx)
+        self.data[key] = dedup_deck
         return picked
 
+    @_synchronized
     def consume_category_indices(
         self,
         mode: str,
@@ -1015,6 +1257,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Registro de Actividad Diaria (Últimos 60 Días para /stats y /chart)
     # -------------------------------------------------------------------------
+    @_synchronized
     def record_daily_activity(self, kind: str, count: int = 1, save_now: bool = False) -> None:
         if count <= 0:
             return
@@ -1036,6 +1279,7 @@ class SRSManager:
         if save_now:
             self.save()
 
+    @_synchronized
     def get_activity_last_n_days(self, days: int = 14) -> list[dict[str, Any]]:
         """Devuelve la serie diaria de los últimos `days` días (con backfill automático si `daily_activity` está recién creado)."""
         today = datetime.now(BOGOTA_TZ).date()
@@ -1070,7 +1314,7 @@ class SRSManager:
                 readings = int(stored.get("readings", 0) or 0)
                 flashcards = int(stored.get("flashcards", 0) or 0)
             else:
-                tot = int(fallback_counts.get(d_str, 0))
+                tot = int(fallback_counts.get(d_str, 0) or 0)
                 reviews = tot
                 new_t = 0
                 quizzes = 0
@@ -1094,7 +1338,8 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Check-in Semanal de Términos Difíciles (/hard — Viernes 07:40 PM, Multi-Select)
     # -------------------------------------------------------------------------
-    def start_hard_checkin_session(self, scope: str = "week") -> dict[str, Any] | None:
+    @_synchronized
+    def start_hard_checkin_session(self, scope: str = "week", *, sync_cloud: bool = True) -> dict[str, Any] | None:
         """Crea una sesión multi-selección con los términos estudiados para marcar los difíciles sin escribir."""
         terms_map = self.data.get("terms", {})
         if not terms_map:
@@ -1132,14 +1377,16 @@ class SRSManager:
             "created_at": self._now_iso(),
         }
         self.data["hard_checkin"] = session
-        self.save()
+        self.save(sync_cloud=sync_cloud)
         return session
 
+    @_synchronized
     def get_hard_checkin_session(self) -> dict[str, Any] | None:
         sess = self.data.get("hard_checkin")
         return sess if isinstance(sess, dict) else None
 
-    def toggle_hard_checkin_term(self, session_id: str, term_key: str) -> dict[str, Any] | None:
+    @_synchronized
+    def toggle_hard_checkin_term(self, session_id: str, term_key: str, *, sync_cloud: bool = True) -> dict[str, Any] | None:
         sess = self.get_hard_checkin_session()
         if not sess or sess.get("session_id") != session_id:
             return None
@@ -1151,15 +1398,17 @@ class SRSManager:
             selected.append(clean_k)
         sess["selected"] = selected
         self.data["hard_checkin"] = sess
-        self.save()
+        self.save(sync_cloud=sync_cloud)
         return sess
 
+    @_synchronized
     def set_hard_checkin_view(
         self,
         session_id: str,
         *,
         scope: str | None = None,
         page: int | None = None,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         sess = self.get_hard_checkin_session()
         if not sess or sess.get("session_id") != session_id:
@@ -1173,10 +1422,11 @@ class SRSManager:
         if page is not None:
             sess["page"] = max(0, int(page))
         self.data["hard_checkin"] = sess
-        self.save()
+        self.save(sync_cloud=sync_cloud)
         return sess
 
-    def apply_hard_terms_boost(self, term_keys: list[str]) -> list[dict[str, Any]]:
+    @_synchronized
+    def apply_hard_terms_boost(self, term_keys: list[str], *, sync_cloud: bool = True) -> list[dict[str, Any]]:
         """
         Prioriza inmediatamente los términos marcados como difíciles por el usuario:
         - `next_review_date = hoy`, `interval_days = 1`, `status = learning`
@@ -1194,8 +1444,8 @@ class SRSManager:
             rec["old_interval_days"] = int(rec.get("interval_days", 1) or 1)
             rec["interval_days"] = 1
             rec["next_review_date"] = today_str
-            rec["stability"] = max(1.0, round(min(float(rec.get("stability", 1.0)), 1.5), 2))
-            rec["difficulty"] = min(10.0, round(float(rec.get("difficulty", 5.0)) + 0.8, 2))
+            rec["stability"] = max(1.0, round(min(float(rec.get("stability", 1.0) or 1.0), 1.5), 2))
+            rec["difficulty"] = min(10.0, round(float(rec.get("difficulty", 5.0) or 5.0) + 0.8, 2))
             rec["weakness_streak"] = max(2, int(rec.get("weakness_streak", 0) or 0) + 2)
             rec["user_flagged_hard"] = True
             rec["flagged_hard_date"] = today_str
@@ -1205,14 +1455,16 @@ class SRSManager:
         self.data["hard_checkin"] = None
         if boosted:
             feed = self._ensure_desktop_feed()
-            feed["state_version"] = int(feed.get("state_version", 0)) + 1
-        self.save()
+            feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        self.save(sync_cloud=sync_cloud)
         return boosted
 
-    def clear_hard_checkin_session(self) -> None:
+    @_synchronized
+    def clear_hard_checkin_session(self, *, sync_cloud: bool = True) -> None:
         self.data["hard_checkin"] = None
-        self.save()
+        self.save(sync_cloud=sync_cloud)
 
+    @_synchronized
     def set_reading_quiz(
         self,
         topic: str,
@@ -1234,15 +1486,20 @@ class SRSManager:
         self.save()
         return quiz
 
+    @_synchronized
     def get_reading_quiz(self) -> dict[str, Any] | None:
         quiz = self.data.get("reading_quiz")
         return quiz if isinstance(quiz, dict) else None
 
+    @_synchronized
     def record_reading_quiz_answer(
         self,
         quiz_id: str,
         q_index: int,
         selected_index: int,
+        *,
+        save_now: bool = True,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         """
         Registra la respuesta de una pregunta del quiz lector, valida que corresponda
@@ -1253,15 +1510,15 @@ class SRSManager:
             return None
 
         questions = quiz.get("questions", [])
-        current_idx = int(quiz.get("current_index", 0))
+        current_idx = int(quiz.get("current_index", 0) or 0)
         if q_index != current_idx or current_idx < 0 or current_idx >= len(questions):
             return {"stale": True, "quiz": quiz}
 
         q_obj = questions[current_idx]
-        correct_idx = int(q_obj.get("correct_index", 0))
+        correct_idx = int(q_obj.get("correct_index", 0) or 0)
         is_correct = selected_index == correct_idx
         if is_correct:
-            quiz["score"] = int(quiz.get("score", 0)) + 1
+            quiz["score"] = int(quiz.get("score", 0) or 0) + 1
 
         quiz.setdefault("answers", []).append(
             {
@@ -1273,11 +1530,22 @@ class SRSManager:
         )
         quiz["current_index"] = current_idx + 1
         finished = quiz["current_index"] >= len(questions)
+        self.data["reading_quiz"] = None if finished else quiz
+        feed = self._ensure_desktop_feed()
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if finished:
-            self.data["reading_quiz"] = None
-        else:
-            self.data["reading_quiz"] = quiz
-        self.save()
+            total = len(questions)
+            score = int(quiz.get("score", 0) or 0)
+            pct = round((score / total) * 100) if total else 0
+            self.append_desktop_chat(
+                role="bot",
+                kind="summary",
+                title="Reading Quiz Complete",
+                html=f"📖 <b>READING QUIZ COMPLETE ({score}/{total} — {pct}%)</b>",
+                save_now=False,
+            )
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
 
         return {
             "stale": False,
@@ -1295,6 +1563,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Quiz Contextual de Vocabulario (/quiz — Selección Múltiple A-D + FSRS)
     # -------------------------------------------------------------------------
+    @_synchronized
     def get_vocab_quiz_terms(self, count: int = 10, distractor_count: int = 14) -> tuple[list[dict[str, Any]], list[str]]:
         """Selecciona hasta `count` términos variando entre vencidos (due), débiles activos y rotación fresca del banco."""
         terms = list(self.data.get("terms", {}).values())
@@ -1335,12 +1604,6 @@ class SRSManager:
             if len(chosen) >= count:
                 break
 
-        if chosen and len(chosen) < count:
-            idx = 0
-            while len(chosen) < count:
-                chosen.append(ordered[idx % len(ordered)])
-                idx += 1
-
         distractors: list[str] = []
         shuffled_all = list(terms)
         random.shuffle(shuffled_all)
@@ -1353,6 +1616,7 @@ class SRSManager:
 
         return chosen, distractors
 
+    @_synchronized
     def get_weak_rescue_terms(
         self,
         count: int = 5,
@@ -1393,6 +1657,7 @@ class SRSManager:
 
         return chosen, distractors
 
+    @_synchronized
     def set_vocab_quiz(self, questions: list[dict[str, Any]], quiz_mode: str = "quiz") -> dict[str, Any]:
         """Guarda un quiz contextual, mixto o de rescate (/quiz, /mix, /weak) sincronizado con desktop."""
         if quiz_mode == "mix":
@@ -1416,19 +1681,24 @@ class SRSManager:
         }
         self.data["vocab_quiz"] = quiz
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         self.save()
         return quiz
 
+    @_synchronized
     def get_vocab_quiz(self) -> dict[str, Any] | None:
         quiz = self.data.get("vocab_quiz")
         return quiz if isinstance(quiz, dict) else None
 
+    @_synchronized
     def record_vocab_quiz_answer(
         self,
         quiz_id: str,
         q_index: int,
         selected_index: int,
+        *,
+        save_now: bool = True,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         """Evalúa una respuesta del quiz contextual, actualiza FSRS + racha y registra en desktop chat."""
         quiz = self.get_vocab_quiz()
@@ -1436,59 +1706,61 @@ class SRSManager:
             return None
 
         questions = quiz.get("questions", [])
-        current_idx = int(quiz.get("current_index", 0))
+        current_idx = int(quiz.get("current_index", 0) or 0)
         if q_index != current_idx or current_idx < 0 or current_idx >= len(questions):
             return {"stale": True, "quiz": quiz}
 
         q_obj = questions[current_idx]
-        correct_idx = int(q_obj.get("correct_index", 0))
+        correct_idx = int(q_obj.get("correct_index", 0) or 0)
         options = list(q_obj.get("options", []))
         is_correct = selected_index == correct_idx
         if is_correct:
-            quiz["score"] = int(quiz.get("score", 0)) + 1
+            quiz["score"] = int(quiz.get("score", 0) or 0) + 1
 
         target_term = str(q_obj.get("target_term", "")).strip()
         q_kind = str(q_obj.get("question_kind", "context")).strip().lower()
-        error_cat = str(q_obj.get("error_category") or "").strip().lower()
+        raw_err_cat = str(q_obj.get("error_category") or "").strip().lower()
+        error_cat = self._normalize_error_category(raw_err_cat) if raw_err_cat else ""
         terms_map = self.data.get("terms", {})
-        term_known = bool(
-            target_term
-            and (
-                target_term.lower() in terms_map
-                or any(k in target_term.lower() or target_term.lower() in k for k in terms_map)
-            )
-        )
-        srs_updates_plain: list[str] = []
-        srs_updates_html: list[str] = []
-        if term_known:
-            matched_key = target_term.lower()
-            if matched_key not in terms_map:
+        matched_key = ""
+        if target_term:
+            t_low = target_term.lower()
+            if t_low in terms_map:
+                matched_key = t_low
+            else:
                 for k in terms_map:
-                    if k in matched_key or matched_key in k:
+                    kl = k.lower()
+                    if kl == t_low or re.search(rf"\b{re.escape(kl)}\b", t_low) or re.search(rf"\b{re.escape(t_low)}\b", kl):
                         matched_key = k
                         break
+
+        srs_updates_plain: list[str] = []
+        srs_updates_html: list[str] = []
+        if matched_key and (q_kind != "spot_trap"):
             rec = terms_map.get(matched_key)
             if is_correct and isinstance(rec, dict):
                 # En /quiz (reconocimiento A-D), acertar NUNCA empuja el término a fechas lejanas
                 # ni penaliza con lapses/leech: si vencía hoy, lo deja a +1d esperando un /review real;
-                # si aún no vencía, conserva su fecha y estabilidad intactas.
+                # si aún no vencía, conserva su fecha, intervalo, status y last_reviewed intactos.
                 self._ensure_fsrs_fields(rec)
                 today = datetime.now(BOGOTA_TZ).date()
                 today_str = today.strftime("%Y-%m-%d")
-                old_i = int(rec.get("interval_days", 1))
+                old_i = int(rec.get("interval_days", 1) or 1)
                 cur_next = str(rec.get("next_review_date") or today_str)
-                rec["quiz_attempts"] = int(rec.get("quiz_attempts", 0)) + 1
-                rec["success_count"] = int(rec.get("success_count", 0)) + 1
-                rec["weakness_streak"] = max(0, int(rec.get("weakness_streak", 0)) - 1)
-                rec["quiz_fails"] = max(0, int(rec.get("quiz_fails", 0)) - 1)
-                rec["last_reviewed"] = today_str
+                rec["quiz_attempts"] = int(rec.get("quiz_attempts", 0) or 0) + 1
+                rec["reviews_count"] = int(rec.get("reviews_count", 0) or 0) + 1
+                rec["success_count"] = int(rec.get("success_count", 0) or 0) + 1
+                rec["weakness_streak"] = max(0, int(rec.get("weakness_streak", 0) or 0) - 1)
+                rec["quiz_fails"] = max(0, int(rec.get("quiz_fails", 0) or 0) - 1)
                 term_upper = rec["term"].upper()
                 leech_tag = " ⚠️Leech" if rec.get("is_leech") else ""
                 if cur_next <= today_str:
                     tomorrow_str = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+                    rec["last_reviewed"] = today_str
                     rec["next_review_date"] = tomorrow_str
                     rec["interval_days"] = 1
                     rec["old_interval_days"] = old_i
+                    rec["status"] = "learning"
                     next_pretty = self.format_review_date_en(tomorrow_str)
                     srs_updates_plain.append(f"• {term_upper}: {old_i}d -> 1d (Next: {next_pretty} · Quiz cap){leech_tag}")
                     srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: <code>{old_i}d</code> ➔ <code>1d</code> (Next: <code>{next_pretty}</code> · pending /review){leech_tag}")
@@ -1496,20 +1768,20 @@ class SRSManager:
                     next_pretty = self.format_review_date_en(cur_next)
                     srs_updates_plain.append(f"• {term_upper}: kept {old_i}d (Next: {next_pretty} · Quiz){leech_tag}")
                     srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: kept <code>{old_i}d</code> (Next: <code>{next_pretty}</code>){leech_tag}")
-                self.record_daily_activity("reviews", count=1, save_now=False)
             else:
                 updated_rec = self.update_term_review(
-                    target_term,
+                    matched_key,
                     passed=False,
                     is_intraday=True,
                     rating=1,
                     save_now=False,
+                    log_activity=False,
                 )
                 if updated_rec:
-                    updated_rec["quiz_attempts"] = int(updated_rec.get("quiz_attempts", 0)) + 1
-                    updated_rec["quiz_fails"] = int(updated_rec.get("quiz_fails", 0)) + 1
-                    new_i = updated_rec.get("interval_days", 1)
-                    next_d = updated_rec.get("next_review_date", "")
+                    updated_rec["quiz_attempts"] = int(updated_rec.get("quiz_attempts", 0) or 0) + 1
+                    updated_rec["quiz_fails"] = int(updated_rec.get("quiz_fails", 0) or 0) + 1
+                    new_i = int(updated_rec.get("interval_days", 1) or 1)
+                    next_d = str(updated_rec.get("next_review_date") or "")
                     next_pretty = self.format_review_date_en(next_d)
                     term_upper = updated_rec["term"].upper()
                     leech_tag = " ⚠️Leech" if updated_rec.get("is_leech") else ""
@@ -1528,9 +1800,11 @@ class SRSManager:
             else:
                 ebank = self.data.get("error_bank", {})
                 if isinstance(ebank, dict) and error_cat in ebank and not ebank[error_cat].get("resolved"):
-                    ebank[error_cat]["clean_streak"] = int(ebank[error_cat].get("clean_streak", 0)) + 1
+                    ebank[error_cat]["clean_streak"] = int(ebank[error_cat].get("clean_streak", 0) or 0) + 1
                     if ebank[error_cat]["clean_streak"] >= ERROR_EXTINCTION_STREAK:
                         ebank[error_cat]["resolved"] = True
+                        ebank[error_cat]["relapsed"] = False
+                        ebank[error_cat]["resolved_at"] = self._today_str()
 
         streak_days = self.update_daily_streak()
 
@@ -1589,7 +1863,7 @@ class SRSManager:
                         seen_missed.add(mt.lower())
                         missed_terms.append(mt.upper())
             total = len(questions)
-            score = int(quiz.get("score", 0))
+            score = int(quiz.get("score", 0) or 0)
             pct = round((score / total) * 100) if total else 0
             reinforce_line = (
                 f"\n\n🎯 <b>REINFORCE:</b> <code>{', '.join(missed_terms)}</code>"
@@ -1607,7 +1881,8 @@ class SRSManager:
                 save_now=False,
             )
 
-        self.save()
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
 
         return {
             "stale": False,
@@ -1629,6 +1904,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Banco de Estructuras Gramaticales (/grammar)
     # -------------------------------------------------------------------------
+    @_synchronized
     def add_grammar_structure(self, name: str, formula: str = "", summary: str = "") -> None:
         """
         Registra una estructura gramatical estudiada por el usuario en `grammar_bank`
@@ -1658,6 +1934,7 @@ class SRSManager:
         )
         self.save()
 
+    @_synchronized
     def get_grammar_bank(self) -> list[dict[str, str]]:
         bank = self.data.get("grammar_bank")
         return bank if isinstance(bank, list) else []
@@ -1665,6 +1942,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Gestión del Reto Activo (Sesiones interactivas en 4 pasos por defecto)
     # -------------------------------------------------------------------------
+    @_synchronized
     def set_active_challenge(
         self,
         session_type: str,
@@ -1709,6 +1987,7 @@ class SRSManager:
         )
         self.save()
 
+    @_synchronized
     def advance_challenge_step(
         self,
         next_prompt: str,
@@ -1716,15 +1995,17 @@ class SRSManager:
         used_grammar: str | None = None,
         used_archetype: str | None = None,
         next_reference_text: str | None = None,
+        save_now: bool = True,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         """Avanza al siguiente paso de la sesión activa o la cierra si terminó."""
         challenge = self.data.get("active_challenge")
         if not challenge:
             return None
-        current_step = int(challenge.get("step", 1))
-        total_steps = int(challenge.get("total_steps", 4))
+        current_step = int(challenge.get("step", 1) or 1)
+        total_steps = int(challenge.get("total_steps", 4) or 4)
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if current_step < total_steps:
             next_step = current_step + 1
             step_key = str(next_step)
@@ -1762,19 +2043,24 @@ class SRSManager:
                 audio_kind="challenge" if challenge.get("reference_text") else ("pronounce" if challenge.get("target_terms") else ""),
                 save_now=False,
             )
-            self.save()
+            if save_now:
+                self.save(sync_cloud=sync_cloud)
             return challenge
         else:
             self.data["active_challenge"] = None
-            self.save()
+            if save_now:
+                self.save(sync_cloud=sync_cloud)
             return None
 
+    @_synchronized
     def stage_pending_final_step(
         self,
         pending_prompt: str,
         *,
         pending_grammar: str | None = None,
         pending_archetype: str | None = None,
+        save_now: bool = True,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         """Pausa la sesión tras completar el penúltimo paso (Paso 6 de 7) guardando el Paso 7 listo por si el usuario decide continuar."""
         challenge = self.data.get("active_challenge")
@@ -1787,16 +2073,20 @@ class SRSManager:
         if pending_archetype:
             challenge["pending_final_archetype"] = pending_archetype
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
-        self.save()
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
         return challenge
 
-    def clear_active_challenge(self) -> None:
+    @_synchronized
+    def clear_active_challenge(self, *, save_now: bool = True, sync_cloud: bool = True) -> None:
         self.data["active_challenge"] = None
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
-        self.save()
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
 
+    @_synchronized
     def get_active_challenge(self) -> dict[str, Any] | None:
         return self.data.get("active_challenge")
 
@@ -1820,6 +2110,7 @@ class SRSManager:
         feed.setdefault("chat_seq", len(feed["chat_history"]))
         return feed
 
+    @_synchronized
     def append_desktop_chat(
         self,
         role: str,
@@ -1841,7 +2132,7 @@ class SRSManager:
     ) -> dict[str, Any]:
         """Agrega un mensaje cronológico al historial tipo chat del plugin Omarchy."""
         feed = self._ensure_desktop_feed()
-        seq = int(feed.get("chat_seq", 0)) + 1
+        seq = int(feed.get("chat_seq", 0) or 0) + 1
         feed["chat_seq"] = seq
         entry = {
             "id": seq,
@@ -1867,19 +2158,21 @@ class SRSManager:
         history.append(entry)
         if len(history) > 36:
             feed["chat_history"] = history[-36:]
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if save_now:
             self.save()
         return entry
 
+    @_synchronized
     def clear_desktop_chat(self, save_now: bool = True) -> None:
         feed = self._ensure_desktop_feed()
         feed["chat_history"] = []
         feed["last_feedback"] = None
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if save_now:
             self.save()
 
+    @_synchronized
     def record_desktop_event(
         self,
         kind: str,
@@ -1890,8 +2183,8 @@ class SRSManager:
     ) -> int:
         """Registra un evento para sincronizar el plugin Omarchy (notifica si `notify_pc=True`)."""
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
-        event_id = int(feed.get("notify_event_id", 0))
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        event_id = int(feed.get("notify_event_id", 0) or 0)
         if notify_pc:
             event_id += 1
             feed["notify_event_id"] = event_id
@@ -1906,6 +2199,7 @@ class SRSManager:
             self.save()
         return event_id
 
+    @_synchronized
     def record_desktop_reading(
         self,
         topic: str,
@@ -1936,23 +2230,26 @@ class SRSManager:
             save_now=True,
         )
 
+    @_synchronized
     def reveal_desktop_reading(self) -> dict[str, Any] | None:
         feed = self._ensure_desktop_feed()
         reading = feed.get("reading")
         if not isinstance(reading, dict):
             return None
         reading["revealed"] = True
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         self.save()
         return reading
 
+    @_synchronized
     def record_desktop_feedback(self, payload: dict[str, Any], save_now: bool = False) -> None:
         feed = self._ensure_desktop_feed()
         feed["last_feedback"] = {**payload, "timestamp": self._now_iso()}
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if save_now:
             self.save()
 
+    @_synchronized
     def record_desktop_grammar_lesson(
         self,
         topic: str,
@@ -1969,7 +2266,7 @@ class SRSManager:
             "formatted_html": formatted_html,
             "timestamp": self._now_iso(),
         }
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
         if save_now:
             self.save()
 
@@ -1988,7 +2285,8 @@ class SRSManager:
                 lines.append(f"🔥 <b>{name.upper()}</b>")
         return "\n".join(lines) if lines else "🔥 <b>C1 English Practice Ready</b>"
 
-    def update_daily_streak(self) -> int:
+    @_synchronized
+    def update_daily_streak(self, *, save_now: bool = False, sync_cloud: bool = True) -> int:
         """Actualiza y devuelve la racha de días consecutivos practicando."""
         today = datetime.now(BOGOTA_TZ).date()
         today_str = today.strftime("%Y-%m-%d")
@@ -1999,8 +2297,8 @@ class SRSManager:
             streak = {"current": 0, "best": 0, "last_date": ""}
 
         last_date = streak.get("last_date", "")
-        current = int(streak.get("current", 0))
-        best = int(streak.get("best", 0))
+        current = int(streak.get("current", 0) or 0)
+        best = int(streak.get("best", 0) or 0)
 
         if last_date == today_str:
             pass  # Ya practicó hoy, mantiene racha
@@ -2017,14 +2315,19 @@ class SRSManager:
             "best": best,
             "last_date": today_str,
         }
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
         return current
 
+    @_synchronized
     def record_practice_interaction(
         self,
         user_text: str | None,
         transcription: str | None,
         evaluations: list[dict[str, Any]],
         feedback_message: str,
+        *,
+        save_now: bool = True,
     ) -> None:
         """Guarda en history_log la respuesta exacta del usuario y la retroalimentación recibida."""
         if "history_log" not in self.data or not isinstance(self.data["history_log"], list):
@@ -2040,7 +2343,8 @@ class SRSManager:
         self.data["history_log"].append(entry)
         # Mantener las últimas 100 interacciones para no saturar el archivo
         self.data["history_log"] = self.data["history_log"][-100:]
-        self.save()
+        if save_now:
+            self.save()
 
     # -------------------------------------------------------------------------
     # Banco Contrastivo ES->EN de Errores Fosilizados + Narrow Reading + Bosses
@@ -2101,15 +2405,19 @@ class SRSManager:
                     "resolved": bool(info.get("resolved", False)),
                     "last_seen": str(info.get("last_seen", "")),
                 }
-                if info.get("resolved_at"):
+                if info.get("resolved") and info.get("resolved_at"):
                     cleaned[canon]["resolved_at"] = info["resolved_at"]
             else:
                 changed = True
                 dst = cleaned[canon]
-                dst["count"] = int(dst.get("count", 0)) + int(info.get("count", 0) or 0)
+                dst["count"] = int(dst.get("count", 0) or 0) + int(info.get("count", 0) or 0)
                 if not info.get("resolved", False):
                     dst["resolved"] = False
-                    dst["clean_streak"] = min(int(dst.get("clean_streak", 0)), int(info.get("clean_streak", 0) or 0))
+                    dst.pop("resolved_at", None)
+                    dst["clean_streak"] = min(
+                        int(dst.get("clean_streak", 0) or 0),
+                        int(info.get("clean_streak", 0) or 0),
+                    )
                 ex_list = list(dst.get("examples") or [])
                 for ex in info.get("examples") or []:
                     if ex and ex not in ex_list:
@@ -2123,6 +2431,12 @@ class SRSManager:
                 self.save()
         return changed
 
+    @_synchronized
+    def get_terms_snapshot(self) -> list[dict[str, Any]]:
+        """Devuelve una copia segura de los registros de términos bajo RLock."""
+        return [dict(v) for v in self.data.get("terms", {}).values() if isinstance(v, dict)]
+
+    @_synchronized
     def record_error_patterns(
         self,
         error_patterns: list[dict[str, Any]],
@@ -2154,12 +2468,13 @@ class SRSManager:
             detected_cats.add(cat)
             entry = bank.setdefault(cat, {"count": 0, "examples": [], "clean_streak": 0, "resolved": False})
             was_resolved = bool(entry.get("resolved", False))
-            entry["count"] = int(entry.get("count", 0)) + 1
+            entry["count"] = int(entry.get("count", 0) or 0) + 1
             entry["clean_streak"] = 0
             entry["last_seen"] = today
             if was_resolved:
                 entry["resolved"] = False
                 entry["relapsed"] = True
+                entry.pop("resolved_at", None)
                 relapsed.append(cat)
             if ex:
                 examples = entry.setdefault("examples", [])
@@ -2174,7 +2489,7 @@ class SRSManager:
                     continue
                 if entry.get("resolved"):
                     continue
-                streak = int(entry.get("clean_streak", 0)) + 1
+                streak = int(entry.get("clean_streak", 0) or 0) + 1
                 entry["clean_streak"] = streak
                 updated = True
                 if streak >= ERROR_EXTINCTION_STREAK:
@@ -2187,6 +2502,7 @@ class SRSManager:
             self.save()
         return {"newly_resolved": newly_resolved, "relapsed": relapsed}
 
+    @_synchronized
     def get_recent_user_mistakes(self, limit: int = 6) -> list[dict[str, str]]:
         """
         Extrae frases reales recientes del usuario que tuvieron correcciones concretas (`➔`)
@@ -2202,7 +2518,15 @@ class SRSManager:
             fb = str(entry.get("feedback_message") or "")
             if not utterance or len(utterance.split()) < 5:
                 continue
-            if "➔" not in fb or "No errors detected" in fb or "No major errors" in fb:
+            fb_low = fb.lower()
+            if (
+                "➔" not in fb
+                or "no errors detected" in fb_low
+                or "no major errors" in fb_low
+                or "no grammar errors detected" in fb_low
+                or "sharp, error-free delivery" in fb_low
+                or "bug hunt verdict" in fb_low
+            ):
                 continue
             key = utterance.lower()[:60]
             if key in seen_inputs:
@@ -2225,6 +2549,7 @@ class SRSManager:
                 break
         return mistakes
 
+    @_synchronized
     def get_boss_terms(self, limit: int = 3) -> list[dict[str, Any]]:
         """Devuelve términos 'Boss' (leeches, marcados como difíciles o con >= 2 fallos)."""
         terms = list(self.data.get("terms", {}).values())
@@ -2245,6 +2570,7 @@ class SRSManager:
         )
         return bosses[:limit]
 
+    @_synchronized
     def set_narrow_reading_topic(self, topic: str, sessions: int = 2) -> dict[str, Any]:
         """Activa Narrow Reading (Krashen): repite el mismo tema en las próximas N lecturas con ángulos nuevos."""
         clean = str(topic or "").strip()
@@ -2257,12 +2583,14 @@ class SRSManager:
         self.save()
         return state
 
+    @_synchronized
     def get_narrow_reading_state(self) -> dict[str, Any] | None:
         nr = self.data.get("narrow_reading")
         if isinstance(nr, dict) and nr.get("topic") and int(nr.get("remaining", 0) or 0) > 0:
             return nr
         return None
 
+    @_synchronized
     def consume_narrow_reading_topic(self) -> str | None:
         """Devuelve el tema activo de Narrow Reading y descuenta 1 sesión restante."""
         nr = self.get_narrow_reading_state()
@@ -2277,6 +2605,7 @@ class SRSManager:
         self.save()
         return topic
 
+    @_synchronized
     def get_top_error_patterns(self, limit: int = 3, include_resolved: bool = False) -> list[dict[str, Any]]:
         bank = self.data.get("error_bank")
         if not isinstance(bank, dict):
@@ -2291,8 +2620,8 @@ class SRSManager:
             items.append(
                 {
                     "category": cat,
-                    "count": int(info.get("count", 0)),
-                    "clean_streak": int(info.get("clean_streak", 0)),
+                    "count": int(info.get("count", 0) or 0),
+                    "clean_streak": int(info.get("clean_streak", 0) or 0),
                     "resolved": is_resolved,
                     "examples": info.get("examples", []) if isinstance(info.get("examples"), list) else [],
                 }
@@ -2346,6 +2675,7 @@ class SRSManager:
             "error_rate_per_100w": round((max(0, error_count) / word_count) * 100.0, 1),
         }
 
+    @_synchronized
     def record_pronunciation_telemetry(
         self,
         azure_result: dict[str, Any] | None,
@@ -2353,7 +2683,7 @@ class SRSManager:
         save_now: bool = False,
     ) -> dict[str, Any] | None:
         """Registra EMA de pronunciación objetiva (Azure Phoneme Assessment) y banco de fonemas débiles."""
-        if not isinstance(azure_result, dict) or not azure_result.get("pron_score"):
+        if not isinstance(azure_result, dict) or azure_result.get("pron_score") is None:
             return None
         tracker = self._ensure_skill_tracker()
         p_ema = tracker.get("pronunciation_ema")
@@ -2389,6 +2719,7 @@ class SRSManager:
             self.save()
         return p_ema
 
+    @_synchronized
     def record_writing_telemetry(
         self,
         *,
@@ -2447,14 +2778,15 @@ class SRSManager:
             self._update_ema_map(tracker["ema"], updates)
 
         if grammar_suggested:
-            tracker["grammar_bonus_attempts"] = int(tracker.get("grammar_bonus_attempts", 0)) + 1
+            tracker["grammar_bonus_attempts"] = int(tracker.get("grammar_bonus_attempts", 0) or 0) + 1
             if grammar_bonus_used:
-                tracker["grammar_bonus_hits"] = int(tracker.get("grammar_bonus_hits", 0)) + 1
+                tracker["grammar_bonus_hits"] = int(tracker.get("grammar_bonus_hits", 0) or 0) + 1
 
         if save_now:
             self.save()
         return session_entry
 
+    @_synchronized
     def pick_next_connected_speech_focus(self) -> str:
         """Elige la regla de connected speech con menor dominio o menor número de intentos."""
         tracker = self._ensure_skill_tracker()
@@ -2462,13 +2794,14 @@ class SRSManager:
         candidates = []
         for rule in CONNECTED_SPEECH_RULES:
             info = cs.get(rule, {})
-            attempts = int(info.get("attempts", 0))
-            hits = int(info.get("natural_hits", 0))
+            attempts = int(info.get("attempts", 0) or 0)
+            hits = int(info.get("natural_hits", 0) or 0)
             ratio = (hits / attempts) if attempts > 0 else -1.0
             candidates.append((attempts == 0, -ratio if attempts > 0 else 999.0, -attempts, rule))
         candidates.sort(reverse=True)
         return candidates[0][3]
 
+    @_synchronized
     def record_connected_speech_result(
         self,
         focus_rule: str,
@@ -2482,9 +2815,9 @@ class SRSManager:
         if clean_rule not in cs:
             clean_rule = CONNECTED_SPEECH_RULES[0]
         entry = cs.setdefault(clean_rule, {"attempts": 0, "natural_hits": 0})
-        entry["attempts"] = int(entry.get("attempts", 0)) + 1
+        entry["attempts"] = int(entry.get("attempts", 0) or 0) + 1
         if natural_connected:
-            entry["natural_hits"] = int(entry.get("natural_hits", 0)) + 1
+            entry["natural_hits"] = int(entry.get("natural_hits", 0) or 0) + 1
         if save_now:
             self.save()
         return dict(entry)
@@ -2521,6 +2854,7 @@ class SRSManager:
             "samples": len(vals),
         }
 
+    @_synchronized
     def get_improvement_report(self) -> dict[str, Any]:
         """Genera un diagnóstico longitudinal (EMA, ventanas CAF, extinción ES->EN y retención FSRS)."""
         tracker = self._ensure_skill_tracker()
@@ -2548,27 +2882,35 @@ class SRSManager:
                     active_errors.append(
                         {
                             "category": cat,
-                            "count": int(info.get("count", 0)),
-                            "clean_streak": int(info.get("clean_streak", 0)),
+                            "count": int(info.get("count", 0) or 0),
+                            "clean_streak": int(info.get("clean_streak", 0) or 0),
                         }
                     )
         active_errors.sort(key=lambda x: x["count"], reverse=True)
 
         terms = list(self.data.get("terms", {}).values())
-        total_reviews = sum(int(t.get("reviews_count", 0)) for t in terms)
-        total_success = sum(int(t.get("success_count", 0)) for t in terms)
+        total_reviews = sum(int(t.get("reviews_count", 0) or 0) for t in terms)
+        total_success = sum(int(t.get("success_count", 0) or 0) for t in terms)
         retention_pct = round((total_success / total_reviews) * 100.0, 1) if total_reviews > 0 else None
-        reviewed_diffs = [float(t.get("difficulty", 5.0)) for t in terms if int(t.get("reviews_count", 0)) > 0]
+        reviewed_diffs = [float(t.get("difficulty", 5.0) or 5.0) for t in terms if int(t.get("reviews_count", 0) or 0) > 0]
         avg_difficulty = round(sum(reviewed_diffs) / len(reviewed_diffs), 2) if reviewed_diffs else None
 
-        attempts = int(tracker.get("grammar_bonus_attempts", 0))
-        hits = int(tracker.get("grammar_bonus_hits", 0))
+        attempts = int(tracker.get("grammar_bonus_attempts", 0) or 0)
+        hits = int(tracker.get("grammar_bonus_hits", 0) or 0)
         bonus_rate = round((hits / attempts) * 100.0, 1) if attempts > 0 else None
 
         cs_map = tracker.get("connected_speech", {})
-        cs_attempts = sum(int(v.get("attempts", 0)) for v in cs_map.values() if isinstance(v, dict))
-        cs_hits = sum(int(v.get("natural_hits", 0)) for v in cs_map.values() if isinstance(v, dict))
+        cs_attempts = sum(int(v.get("attempts", 0) or 0) for v in cs_map.values() if isinstance(v, dict))
+        cs_hits = sum(int(v.get("natural_hits", 0) or 0) for v in cs_map.values() if isinstance(v, dict))
         cs_rate = round((cs_hits / cs_attempts) * 100.0, 1) if cs_attempts > 0 else None
+
+        p_ema = tracker.get("pronunciation_ema") if isinstance(tracker.get("pronunciation_ema"), dict) else {}
+        weak_ph_raw = tracker.get("weak_phonemes") if isinstance(tracker.get("weak_phonemes"), dict) else {}
+        weak_phonemes = sorted(
+            ((str(ph), int(cnt or 0)) for ph, cnt in weak_ph_raw.items() if int(cnt or 0) > 0),
+            key=lambda kv: kv[1],
+            reverse=True,
+        )[:5]
 
         return {
             "samples": len(sessions),
@@ -2582,10 +2924,13 @@ class SRSManager:
             "connected_speech_attempts": cs_attempts,
             "connected_speech_hits": cs_hits,
             "connected_speech_rate": cs_rate,
+            "pronunciation_ema": dict(p_ema),
+            "weak_phonemes": weak_phonemes,
             "fsrs_retention_pct": retention_pct,
             "fsrs_avg_difficulty": avg_difficulty,
         }
 
+    @_synchronized
     def get_intuitive_stats_report(self) -> dict[str, Any]:
         """Genera métricas intuitivas y accionables de rendimiento para /stats y /chart."""
         terms = list(self.data.get("terms", {}).values())
@@ -2593,7 +2938,7 @@ class SRSManager:
         today_str = today.strftime("%Y-%m-%d")
         tomorrow_str = (today + timedelta(days=1)).strftime("%Y-%m-%d")
         next_7d_str = (today + timedelta(days=7)).strftime("%Y-%m-%d")
-        week_ago_str = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+        week_ago_str = (today - timedelta(days=6)).strftime("%Y-%m-%d")
 
         imp = self.get_improvement_report()
         ret_pct = imp.get("fsrs_retention_pct")
@@ -2610,10 +2955,10 @@ class SRSManager:
 
         activity_14d = self.get_activity_last_n_days(14)
         act_7d = activity_14d[-7:]
-        active_days_7d = sum(1 for d in act_7d if int(d.get("total", 0)) > 0)
-        total_actions_7d = sum(int(d.get("total", 0)) for d in act_7d)
-        reviews_7d = sum(int(d.get("reviews", 0)) for d in act_7d)
-        readings_7d = sum(int(d.get("readings", 0)) for d in act_7d)
+        active_days_7d = sum(1 for d in act_7d if int(d.get("total", 0) or 0) > 0)
+        total_actions_7d = sum(int(d.get("total", 0) or 0) for d in act_7d)
+        reviews_7d = sum(int(d.get("reviews", 0) or 0) for d in act_7d)
+        readings_7d = sum(int(d.get("readings", 0) or 0) for d in act_7d)
         new_terms_7d = sum(1 for t in terms if str(t.get("date_introduced", "")) >= week_ago_str)
 
         quiz_attempts = sum(int(t.get("quiz_attempts", 0) or 0) for t in terms)
@@ -2670,9 +3015,13 @@ class SRSManager:
                 }
             )
 
-        # Top 3 términos más sólidos
+        # Top 3 términos más sólidos (excluyendo leeches o marcados como difíciles)
         solid_candidates = [
-            t for t in terms if int(t.get("reviews_count", 0) or 0) >= 1 and not t.get("user_flagged_hard")
+            t
+            for t in terms
+            if int(t.get("reviews_count", 0) or 0) >= 1
+            and not t.get("user_flagged_hard")
+            and not t.get("is_leech")
         ]
         solid_candidates.sort(
             key=lambda r: (int(r.get("interval_days", 1) or 1), float(r.get("stability", 1.0) or 1.0), int(r.get("success_count", 0) or 0)),
@@ -2743,6 +3092,7 @@ class SRSManager:
             "improvement": imp,
         }
 
+    @_synchronized
     def format_improvement_summary_html(self, compact: bool = True) -> str:
         """Formatea las métricas de progreso en lenguaje intuitivo y claro para Telegram HTML."""
         report = self.get_improvement_report()
@@ -2786,6 +3136,16 @@ class SRSManager:
                 f"• <b>Connected Speech (/link):</b> <code>{report['connected_speech_hits']}/{report['connected_speech_attempts']}</code> "
                 f"(<code>{report['connected_speech_rate']}%</code> natural)"
             )
+        p_ema = report.get("pronunciation_ema") or {}
+        if int(p_ema.get("sessions", 0) or 0) > 0:
+            lines.append(
+                f"• <b>Azure Pronunciation (EMA):</b> <code>{p_ema.get('pron_score', 0)}/100</code> "
+                f"<i>(Acc {p_ema.get('accuracy', 0)} · Flu {p_ema.get('fluency', 0)} · Pro {p_ema.get('prosody', 0)})</i>"
+            )
+            weak_ph = report.get("weak_phonemes") or []
+            if weak_ph and not compact:
+                ph_str = ", ".join(f"/{ph}/×{cnt}" for ph, cnt in weak_ph[:4])
+                lines.append(f"• <b>Focus Phonemes:</b> <code>{ph_str}</code>")
         if report["fsrs_retention_pct"] is not None:
             lines.append(f"• <b>Memory Recall Rate:</b> <code>{report['fsrs_retention_pct']}%</code>")
 
@@ -2800,6 +3160,7 @@ class SRSManager:
 
         return "\n".join(lines)
 
+    @_synchronized
     def save_pending_reading_article(self, title: str, topic: str, formatted_html: str) -> str:
         """Guarda el HTML completo de una lectura Listening-First para revelarla al pulsar botón."""
         if "pending_reading_articles" not in self.data or not isinstance(self.data["pending_reading_articles"], dict):
@@ -2821,6 +3182,7 @@ class SRSManager:
         self.save()
         return article_id
 
+    @_synchronized
     def get_pending_reading_article(self, article_id: str) -> dict[str, Any] | None:
         store = self.data.get("pending_reading_articles")
         if not isinstance(store, dict):
@@ -2831,6 +3193,7 @@ class SRSManager:
     # -------------------------------------------------------------------------
     # Caché de C1 Upgrade Audio, Búsqueda Instantánea (/lookup) y Flashcards (/flash)
     # -------------------------------------------------------------------------
+    @_synchronized
     def save_c1_upgrade(self, text: str, save_now: bool = False) -> str:
         """Guarda el texto limpio de un C1 Upgrade para reproducirlo luego con edge-tts."""
         clean = " ".join(str(text or "").split()).strip()
@@ -2849,6 +3212,7 @@ class SRSManager:
             self.save()
         return uid
 
+    @_synchronized
     def get_c1_upgrade(self, upgrade_id: str = "latest") -> str | None:
         store = self.data.get("c1_upgrades")
         if isinstance(store, dict) and store:
@@ -2864,6 +3228,7 @@ class SRSManager:
             return str(fb["c1_upgrade_text"])
         return None
 
+    @_synchronized
     def lookup_terms(self, query: str, limit: int = 6) -> list[dict[str, Any]]:
         """Búsqueda instantánea sin IA sobre el banco local (exacta, prefijo, subcadena y fuzzy)."""
         q = " ".join(str(query or "").strip().lower().split())
@@ -2909,6 +3274,7 @@ class SRSManager:
 
         return combined[:limit]
 
+    @_synchronized
     def get_flashcard_terms(self, limit: int = 5) -> list[dict[str, Any]]:
         """Prioriza términos vencidos, leeches/débiles y en aprendizaje para sesión relámpago /flash."""
         terms = list(self.data.get("terms", {}).values())
@@ -2955,7 +3321,8 @@ class SRSManager:
                 break
         return chosen
 
-    def start_flash_session(self, limit: int = 5) -> dict[str, Any] | None:
+    @_synchronized
+    def start_flash_session(self, limit: int = 5, *, sync_cloud: bool = True) -> dict[str, Any] | None:
         """Crea y persiste una sesión relámpago de hasta `limit` flashcards FSRS."""
         selected = self.get_flashcard_terms(limit=limit)
         if not selected:
@@ -2996,19 +3363,24 @@ class SRSManager:
         }
         self.data["flash_session"] = session
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
-        self.save()
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        self.save(sync_cloud=sync_cloud)
         return session
 
+    @_synchronized
     def get_flash_session(self) -> dict[str, Any] | None:
         sess = self.data.get("flash_session")
         return sess if isinstance(sess, dict) else None
 
+    @_synchronized
     def record_flash_rating(
         self,
         session_id: str,
         card_index: int,
         rating: int,
+        *,
+        save_now: bool = True,
+        sync_cloud: bool = True,
     ) -> dict[str, Any] | None:
         """Registra la calificación FSRS (1=Again, 2=Hard, 3=Good, 4=Easy) en modo /flash."""
         sess = self.get_flash_session()
@@ -3016,7 +3388,7 @@ class SRSManager:
             return None
 
         cards = sess.get("cards", [])
-        current_idx = int(sess.get("current_index", 0))
+        current_idx = int(sess.get("current_index", 0) or 0)
         if card_index != current_idx or current_idx < 0 or current_idx >= len(cards):
             return {"stale": True, "session": sess}
 
@@ -3038,9 +3410,10 @@ class SRSManager:
             is_intraday=False,
             rating=r_val,
             save_now=False,
+            log_activity=False,
         )
-        old_i = int(updated_rec.get("old_interval_days", 1)) if updated_rec else 1
-        new_i = int(updated_rec.get("interval_days", 1)) if updated_rec else 1
+        old_i = int(updated_rec.get("old_interval_days", 1) or 1) if updated_rec else 1
+        new_i = int(updated_rec.get("interval_days", 1) or 1) if updated_rec else 1
         next_d = str(updated_rec.get("next_review_date", "")) if updated_rec else ""
         next_pretty = self.format_review_date_en(next_d)
         term_upper = term_name.upper()
@@ -3072,7 +3445,7 @@ class SRSManager:
         self.data["flash_session"] = None if finished else sess
 
         feed = self._ensure_desktop_feed()
-        feed["state_version"] = int(feed.get("state_version", 0)) + 1
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
 
         if finished:
             breakdown = "  ".join(f"{r['card_index'] + 1}:{r['emoji']}" for r in sess["results"])
@@ -3087,7 +3460,8 @@ class SRSManager:
                 save_now=False,
             )
 
-        self.save()
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
         return {
             "stale": False,
             "session": sess,
@@ -3104,26 +3478,28 @@ class SRSManager:
             "streak_days": streak_days,
         }
 
+    @_synchronized
     def get_stats_summary(self) -> dict[str, Any]:
         terms = list(self.data["terms"].values())
         today_str = self._today_str()
-        streak_info = self.data.get("streak", {"current": 0, "best": 0})
+        streak_raw = self.data.get("streak")
+        streak_info = streak_raw if isinstance(streak_raw, dict) else {"current": 0, "best": 0}
         return {
             "total": len(terms),
             "learning": sum(1 for t in terms if t.get("status") == "learning"),
             "reviewing": sum(1 for t in terms if t.get("status") == "reviewing"),
             "mastered": sum(1 for t in terms if t.get("status") == "mastered"),
-            "due_today": sum(1 for t in terms if t.get("next_review_date", "9999-12-31") <= today_str),
+            "due_today": sum(1 for t in terms if str(t.get("next_review_date") or "9999-12-31") <= today_str),
             "leeches_count": sum(1 for t in terms if t.get("is_leech") or t.get("user_flagged_hard")),
-            "streak_current": int(streak_info.get("current", 0)),
-            "streak_best": int(streak_info.get("best", 0)),
+            "streak_current": int(streak_info.get("current", 0) or 0),
+            "streak_best": int(streak_info.get("best", 0) or 0),
             "custom_queue": self.get_custom_queue(),
             "custom_topics": self.get_custom_topics(),
             "grammar_bank": self.get_grammar_bank(),
             "top_errors": self.get_top_error_patterns(limit=3),
             "improvement": self.get_improvement_report(),
             "activity_14d": self.get_activity_last_n_days(14),
-            "terms": sorted(terms, key=lambda x: x.get("next_review_date", "")),
+            "terms": sorted(terms, key=lambda x: str(x.get("next_review_date") or "")),
         }
 
     @staticmethod
@@ -3140,6 +3516,7 @@ class SRSManager:
         cut = clean[: max_len - 1].rsplit(" ", 1)[0].rstrip(",;:")
         return f"{cut or clean[: max_len - 1]}…"
 
+    @_synchronized
     def get_widget_payload(
         self,
         mode: str = "smart",
@@ -3150,8 +3527,9 @@ class SRSManager:
         terms = list(self.data.get("terms", {}).values())
         now_bogota = datetime.now(BOGOTA_TZ)
         today_str = now_bogota.strftime("%Y-%m-%d")
-        streak_info = self.data.get("streak", {"current": 0, "best": 0})
-        due_terms = [t for t in terms if t.get("next_review_date", "9999-12-31") <= today_str]
+        streak_raw = self.data.get("streak")
+        streak_info = streak_raw if isinstance(streak_raw, dict) else {"current": 0, "best": 0}
+        due_terms = [t for t in terms if str(t.get("next_review_date") or "9999-12-31") <= today_str]
         mastered_count = sum(1 for t in terms if t.get("status") == "mastered")
 
         base_stats = {
@@ -3159,7 +3537,7 @@ class SRSManager:
             "due_today": len(due_terms),
             "total_terms": len(terms),
             "mastered_count": mastered_count,
-            "streak_current": int(streak_info.get("current", 0)),
+            "streak_current": int(streak_info.get("current", 0) or 0),
             "updated_at": now_bogota.strftime("%H:%M"),
             "mode": mode,
         }
@@ -3182,9 +3560,12 @@ class SRSManager:
                 "pool_size": 0,
             }
 
-        leeches = sorted([t for t in terms if t.get("is_leech")], key=lambda x: x.get("term", ""))
-        due_non_leech = sorted(
-            [t for t in due_terms if not t.get("is_leech")],
+        priority_terms = sorted(
+            [t for t in terms if t.get("is_leech") or t.get("user_flagged_hard")],
+            key=lambda x: (x.get("user_flagged_hard", False), x.get("term", "")),
+        )
+        due_non_priority = sorted(
+            [t for t in due_terms if not (t.get("is_leech") or t.get("user_flagged_hard"))],
             key=lambda x: (x.get("next_review_date", ""), x.get("term", "")),
         )
         learning = sorted(
@@ -3206,10 +3587,10 @@ class SRSManager:
             pool = sorted(terms, key=lambda x: x.get("term", ""))
             reason = "Full bank"
         else:
-            if leeches or due_non_leech:
-                # Repite leeches x2 para darles mayor exposición pasiva en pantalla
-                pool = (leeches * 2) + due_non_leech
-                reason = "Leech rescue" if leeches and not due_non_leech else "Due / priority"
+            if priority_terms or due_non_priority:
+                # Repite términos difíciles/leech x2 para darles mayor exposición pasiva en pantalla
+                pool = (priority_terms * 2) + due_non_priority
+                reason = "Priority rescue" if priority_terms and not due_non_priority else "Due / priority"
             elif learning:
                 pool = learning
                 reason = "Active learning"
@@ -3228,13 +3609,16 @@ class SRSManager:
             random.Random(f"{normalized_mode}:{len(pool)}:{epoch_idx}").shuffle(shuffled)
             chosen = shuffled[pos]
 
-        if chosen.get("is_leech"):
+        if chosen.get("user_flagged_hard"):
+            reason = "Hard priority"
+        elif chosen.get("is_leech"):
             reason = "Leech rescue"
         elif chosen.get("next_review_date", "9999-12-31") <= today_str:
             reason = "Due today"
 
         meaning = self._clean_widget_text(chosen.get("meaning", ""))
         collocations = self._clean_widget_text(chosen.get("collocations", ""))
+        raw_context = chosen.get("context") or chosen.get("primary_context") or ""
         return {
             **base_stats,
             "term": self._clean_widget_text(chosen.get("term", "")),
@@ -3245,7 +3629,7 @@ class SRSManager:
             "collocations": collocations,
             "collocations_short": self._truncate_widget_text(collocations, 68),
             "synonyms": self._clean_widget_text(chosen.get("synonyms", "")),
-            "context": self._clean_widget_text(chosen.get("context", "")),
+            "context": self._clean_widget_text(raw_context),
             "status": str(chosen.get("status", "learning")).strip(),
             "is_leech": bool(chosen.get("is_leech", False)),
             "priority_reason": reason,

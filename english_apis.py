@@ -326,7 +326,11 @@ def assess_pronunciation_azure(
     )
     headers = {
         "Ocp-Apim-Subscription-Key": clean_key,
-        "Content-Type": "audio/ogg; codecs=opus",
+        "Content-Type": (
+            "audio/wav"
+            if (len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE")
+            else "audio/ogg; codecs=opus"
+        ),
         "Pronunciation-Assessment": pa_b64,
         "Accept": "application/json",
     }
@@ -402,14 +406,14 @@ def assess_pronunciation_azure(
 
 def format_azure_pronunciation_html(assessment: dict[str, Any] | None) -> str:
     """Formatea las métricas objetivas fonema por fonema de Azure en Telegram HTML limpio."""
-    if not isinstance(assessment, dict) or not assessment.get("pron_score"):
+    if not isinstance(assessment, dict) or assessment.get("pron_score") is None:
         return ""
 
-    acc = int(assessment.get("accuracy", 0))
-    flu = int(assessment.get("fluency", 0))
-    pro = int(assessment.get("prosody", 0))
-    comp = int(assessment.get("completeness", 0))
-    overall = int(assessment.get("pron_score", 0))
+    acc = int(assessment.get("accuracy", 0) or 0)
+    flu = int(assessment.get("fluency", 0) or 0)
+    pro = int(assessment.get("prosody", 0) or 0)
+    comp = int(assessment.get("completeness", 0) or 0)
+    overall = int(assessment.get("pron_score", 0) or 0)
 
     badge = "🟢" if overall >= 85 else ("🟡" if overall >= 70 else "🔴")
     chips = [

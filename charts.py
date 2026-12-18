@@ -70,11 +70,9 @@ def render_progress_chart(
     skill_tracker: dict[str, Any] | None = None,
     activity_14d: list[dict[str, Any]] | None = None,
 ) -> bytes:
-    """Genera un PNG dark-mode de 4 paneles con dominio, actividad 14d, carga futura y tendencia."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    """Genera un PNG dark-mode de 4 paneles thread-safe usando Matplotlib OO (FigureCanvasAgg)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+    from matplotlib.figure import Figure
     from matplotlib.gridspec import GridSpec
 
     today = datetime.now(BOGOTA_TZ).date()
@@ -100,7 +98,8 @@ def render_progress_chart(
         else None
     )
 
-    fig = plt.figure(figsize=(12.6, 8.2), dpi=150, facecolor=_BG_FIG)
+    fig = Figure(figsize=(12.6, 8.2), dpi=150, facecolor=_BG_FIG)
+    FigureCanvas(fig)
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1.0, 1.05], hspace=0.48, wspace=0.26)
     fig.subplots_adjust(left=0.105, right=0.965, top=0.815, bottom=0.11)
 
@@ -366,7 +365,7 @@ def render_progress_chart(
 
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=fig.get_facecolor(), edgecolor="none")
-    plt.close(fig)
+    fig.clear()
     gc.collect()
     buf.seek(0)
     return buf.getvalue()

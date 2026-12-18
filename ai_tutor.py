@@ -412,20 +412,23 @@ MORNING_TERMS_SCHEMA = {
                 ],
             },
         },
-        "practice_grammar_name": {"type": "STRING"},
-        "practice_example_1": {"type": "STRING"},
-        "practice_example_2": {"type": "STRING"},
         "step1_topic_context": {"type": "STRING"},
         "step1_challenge_prompt": {"type": "STRING"},
     },
     "required": [
         "terms",
-        "practice_grammar_name",
-        "practice_example_1",
-        "practice_example_2",
         "step1_topic_context",
         "step1_challenge_prompt",
     ],
+}
+
+WEEKLY_WRITING_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "formatted_html": {"type": "STRING"},
+        "suggested_terms": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["formatted_html", "suggested_terms"],
 }
 
 EVALUATION_SCHEMA = {
@@ -824,19 +827,64 @@ class AITutor:
         active_challenge: dict[str, Any],
         recent_grammars: list[str] | None = None,
         term_records: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
+        *,
+        grammar_bank: list[dict[str, str]] | None = None,
     ) -> str:
         """Construye instantáneamente el siguiente paso simple, directo y sincronizado con la gramática al pulsar [⏭️ Next]."""
-        current_step = int(active_challenge.get("step", 1))
-        total_steps = int(active_challenge.get("total_steps", 1))
+        current_step = int(active_challenge.get("step", 1) or 1)
+        total_steps = int(active_challenge.get("total_steps", 1) or 1)
+        session_type = str(active_challenge.get("session_type", "")).strip()
         target_terms = [str(t).strip() for t in (active_challenge.get("target_terms") or []) if str(t).strip()]
         next_step_num = min(total_steps, current_step + 1)
         dots = self._step_dots(next_step_num, total_steps)
         session_used = list(active_challenge.get("used_grammars") or [])
-        next_grammar = self._pick_grammar_suggestion(recent_grammars=list(recent_grammars or []) + session_used)
-        grammar_cue, grammar_starter = self._get_grammar_sync_info(next_grammar)
-        grammar_section = self._format_grammar_section(next_grammar)
+        session_used_arch = list(active_challenge.get("used_archetypes") or [])
 
-        if next_step_num == total_steps and len(target_terms) >= 2 and total_steps != 4:
+        if session_type == "fluency_sprint" and next_step_num == 2:
+            self._last_picked_grammar = ""
+            self._last_picked_archetype = ""
+            focus_term = target_terms[0].upper() if target_terms else ""
+            term_line = (
+                f"\n\n📌 <b>OPTIONAL WORD TARGET:</b> <b><u>{html.escape(focus_term)}</u></b>"
+                if focus_term
+                else ""
+            )
+            return (
+                f"🔄 <b>4-3-2 RE-DELIVERY — STEP 2 OF 2</b>  <code>[{dots}]</code>\n"
+                f"<code>───────────────</code>{term_line}\n\n"
+                f"⏱️ <b>RE-DELIVERY RULE (45–60s):</b> <i>Tell the EXACT SAME story/idea again, this time smoother, faster, and with zero long pauses!</i>\n\n"
+                f"🎙️ <i>Record your second voice note below.</i>"
+            )
+
+        if session_type == "micro_debate" and next_step_num == 2:
+            self._last_picked_grammar = ""
+            self._last_picked_archetype = ""
+            focus_term = (target_terms[1] if len(target_terms) >= 2 else (target_terms[0] if target_terms else "")).upper()
+            term_line = (
+                f"\n\n📌 <b>BONUS TARGET TERM:</b> <b><u>{html.escape(focus_term)}</u></b>"
+                if focus_term
+                else ""
+            )
+            return (
+                f"⚡ <b>CLOSING SHOT — TURN 2 OF 2</b>  <code>[{dots}]</code>\n"
+                f"<code>───────────────</code>{term_line}\n\n"
+                f"✍️ <b>FINAL COUNTER-POINT:</b> <i>Give your sharp 2–3 sentence closing response in text or voice.</i>"
+            )
+
+        is_final_synth = (
+            next_step_num == total_steps
+            and len(target_terms) >= 2
+            and total_steps not in (2, 4)
+            and session_type not in ("fluency_sprint", "micro_debate")
+        )
+        if is_final_synth:
+            self._pick_challenge_archetype(recent_archetypes=session_used_arch)
+            next_grammar = self._pick_grammar_suggestion(
+                grammar_bank=grammar_bank,
+                recent_grammars=list(recent_grammars or []) + session_used,
+            )
+            grammar_cue, grammar_starter = self._get_grammar_sync_info(next_grammar)
+            grammar_section = self._format_grammar_section(next_grammar)
             all_terms_html = " + ".join(f"<b><u>{html.escape(t.upper())}</u></b>" for t in target_terms)
             ctx_hints: list[str] = []
             for t_name in target_terms:
@@ -880,6 +928,19 @@ class AITutor:
         other_ctx = str(term_profile.get("other_context") or "").strip()
         fallback_ctx = str(term_profile.get("context") or "").strip()
         include_grammar_here = (total_steps <= 3) or (round_for_term == 2)
+        self._pick_challenge_archetype(recent_archetypes=session_used_arch)
+        if include_grammar_here:
+            next_grammar = self._pick_grammar_suggestion(
+                grammar_bank=grammar_bank,
+                recent_grammars=list(recent_grammars or []) + session_used,
+            )
+            _grammar_cue, grammar_starter = self._get_grammar_sync_info(next_grammar)
+            grammar_section = self._format_grammar_section(next_grammar)
+        else:
+            self._last_picked_grammar = ""
+            next_grammar = ""
+            grammar_starter = ""
+            grammar_section = ""
         grammar_nudge = (
             f" Optional grammar launchpad: <code>{html.escape(grammar_starter)}</code> — or write any simple sentence!"
             if (include_grammar_here and grammar_starter)
@@ -912,18 +973,18 @@ class AITutor:
             f"📌 <b>TARGET TERM:</b> <b><u>{html.escape(next_term)}</u></b>{round_chip}\n{context_line}",
             challenge_line,
         ]
-        if include_grammar_here:
+        if include_grammar_here and grammar_section:
             parts.append(grammar_section)
         return "\n\n".join(parts)
 
     @staticmethod
     def _sentence_case(text: Any) -> str:
-        """Normaliza a minúsculas conservando la primera letra en mayúscula (y el pronombre inglés 'I')."""
-        s = " ".join(str(text or "").split()).strip().lower()
+        """Normaliza a mayúscula inicial conservando nombres propios, siglas y el pronombre inglés 'I'."""
+        s = " ".join(str(text or "").split()).strip()
         if not s:
             return ""
         s = re.sub(r"(^|[\s(\"'“‘\[])i(?=$|[\s.,!?;:\)\"'”’\]])", r"\1I", s)
-        s = re.sub(r"(^|[\s(\"'“‘\[])i('(m|ve|ll|d))\b", r"\1I\2", s)
+        s = re.sub(r"(^|[\s(\"'“‘\[])i('(m|ve|ll|d))\b", r"\1I\2", s, flags=re.IGNORECASE)
         if not re.match(r"^\[\s*_+\s*\]", s):
             m = re.search(r"[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]", s)
             if m:
@@ -950,7 +1011,9 @@ class AITutor:
             if now >= until_ts:
                 self._cooldowns.pop(endpoint_id, None)
                 return False
-            if ignore_short and dur <= 90.0:
+            # Solo permite omitir enfriamientos transitorios breves (<= 25s: 5xx/timeouts),
+            # respetando siempre enfriamientos de cuota/RPM (>= 30s, p. ej. 429).
+            if ignore_short and dur <= 25.0:
                 return False
             return True
 
@@ -995,9 +1058,7 @@ class AITutor:
             last_err = dict(self._last_error) if self._last_error else None
         return {
             "gemini_keys_count": len(self.gemini_keys),
-            "gemini_keys_masked": [_mask_key(k) for k in self.gemini_keys],
             "groq_keys_count": len(self.groq_keys),
-            "groq_keys_masked": [_mask_key(k) for k in self.groq_keys],
             "deepseek_configured": bool(self.deepseek_api_key),
             "groq_models": list(GROQ_TEXT_MODELS),
             "active_cooldowns_sec": active_cd,
@@ -1372,9 +1433,10 @@ class AITutor:
             b64_audio = base64.b64encode(audio_bytes).decode("ascii")
             parts.append({"inline_data": {"mime_type": "audio/ogg", "data": b64_audio}})
 
+        force_short_retry = False
         while (time.monotonic() - start_time) < max_duration:
             cycle += 1
-            ignore_short_cb = cycle >= 2  # Si ya dimos una vuelta completa, permite reintentar 503/timeouts breves
+            ignore_short_cb = force_short_retry
             any_attempted_in_cycle = False
 
             # -----------------------------------------------------------------
@@ -1454,13 +1516,18 @@ class AITutor:
                 if not cached_transcript:
                     if self.groq_keys and not self._is_cooled_down("groq:stt", ignore_short=ignore_short_cb):
                         for k_idx, gq_k in enumerate(self.groq_keys):
+                            stt_ep = f"groq:stt:k{k_idx + 1}"
+                            if self._is_cooled_down(stt_ep, ignore_short=ignore_short_cb):
+                                continue
+                            any_attempted_in_cycle = True
                             try:
                                 cached_transcript = self._transcribe_audio_groq(audio_bytes, api_key=gq_k)
                                 if cached_transcript:
+                                    self._record_success(stt_ep)
                                     break
                             except Exception as groq_stt_err:
                                 logger.warning("Groq Whisper STT (k%d) falló: %s", k_idx + 1, groq_stt_err)
-                                self._trip_circuit(f"groq:stt:k{k_idx + 1}", 25.0, str(groq_stt_err))
+                                self._trip_circuit(stt_ep, 25.0, str(groq_stt_err))
                         if not cached_transcript:
                             self._trip_circuit("groq:stt", 25.0, "Todos los endpoints de Groq STT fallaron")
 
@@ -1541,6 +1608,7 @@ class AITutor:
                         last_error = ds_exc
 
             elapsed = time.monotonic() - start_time
+            force_short_retry = not any_attempted_in_cycle
             if elapsed < max_duration:
                 sleep_s = min(4.0 if any_attempted_in_cycle else 8.0, max_duration - elapsed)
                 logger.info(
@@ -2062,10 +2130,7 @@ class AITutor:
         tenses_t2 = self._pick_random_tense_forms(3)
         tenses_t3 = self._pick_random_tense_forms(3)
         step1_archetype = self._pick_challenge_archetype()
-        suggested_grammar = self._pick_grammar_suggestion(
-            grammar_bank=grammar_bank,
-            recent_grammars=recent_grammars,
-        )
+        self._last_picked_grammar = ""
         prompt = f"""
 {selection_instruction}
 
@@ -2085,9 +2150,6 @@ RANDOMLY ASSIGNED TENSES/FORMS FOR EACH TERM'S 3 EXAMPLE BOXES (so the user read
 
 DYNAMIC CHALLENGE FORMAT FOR STEP 1 (TERM 1):
 {step1_archetype}
-
-ASSIGNED OPTIONAL B2/C1 GRAMMAR FOR STEP 1 (USE THIS EXACT STRUCTURE — DO NOT SWAP IT FOR CLEFT SENTENCES OR ANOTHER STRUCTURE):
-{suggested_grammar}
 
 Fill the structured JSON accurately for all 3 terms:
 - `terms`: array of EXACTLY 3 objects. For each object:
@@ -2113,8 +2175,6 @@ Fill the structured JSON accurately for all 3 terms:
   * `collocations`: 2–3 natural collocations separated by commas.
   * `example_1_form`, `example_2_form`, `example_3_form`: the 3 tense/form labels assigned above for this term (e.g., `Past Narrative`, `Continuous / -ing`, `Future`).
   * `example_1_sentence`, `example_2_sentence`, `example_3_sentence`: 3 distinct, natural English sentences matching those 3 forms/tenses AND authentically matching THIS term's real `primary_context` / `other_context`! Wrap the target term inside `<b><u>...</u></b>` in UPPERCASE in each sentence. NO outer quotes.
-- `practice_grammar_name`: EXACTLY `{suggested_grammar}` (do NOT replace it with a different grammar structure!).
-- `practice_example_1`, `practice_example_2`: 2 natural everyday English model sentences demonstrating `{suggested_grammar}`. **CRITICAL RULE: DO NOT include TERM 1, TERM 2, or TERM 3 (in any form) inside `practice_example_1` or `practice_example_2`!** Use completely different everyday verbs/words so the user sees how the grammar structure works without being able to copy the target term directly. NO outer quotes.
 - `step1_topic_context`: **SIMPLE & TERM-FIRST!** Keep it short and clear from TERM 1's authentic `primary_context` (ONLY use `{step1_life_topic}` lightly if TERM 1 is general-purpose). Format: `<b>[Short Clear Context for TERM 1] (Primary Context)</b>` — NO heavy worldbuilding!
 - `step1_challenge_prompt`: a **SUPER SIMPLE, 1-LINE, EASY-TO-ANSWER** Step 1 challenge for TERM 1 following `{step1_archetype}` so the user can reply effortlessly in **1 natural sentence** in 10 seconds (NO complicated plot or dramatic scene to invent! Feel free to end with `(or write any simple sentence of your own!)` — if TERM 1 is a 🔴 taboo/insult, ask for 1 quick reaction or quote safely).
 """
@@ -2163,7 +2223,8 @@ Fill the structured JSON accurately for all 3 terms:
                 p_ctx = str(item.get("primary_context", "")).strip()
                 o_ctx = str(item.get("other_context", "")).strip()
                 item["context"] = f"Primary: {p_ctx} | Other: {o_ctx}" if (p_ctx and o_ctx) else (p_ctx or o_ctx)
-        parsed["suggested_grammar"] = suggested_grammar
+        parsed["suggested_grammar"] = ""
+        parsed["picked_archetype"] = getattr(self, "_last_picked_archetype", "")
         parsed["used_connector_slot"] = used_connector_slot
         parsed["used_category_indices"] = used_category_indices
         parsed["message"] = self._build_morning_message(
@@ -2275,14 +2336,13 @@ CRITICAL FORMATTING RULES:
         tenses_a = ", ".join(self._pick_random_tense_forms(3))
         tenses_b = ", ".join(self._pick_random_tense_forms(3))
         archetype = self._pick_challenge_archetype()
-        grammar_sug = self._pick_grammar_suggestion(recent_grammars=recent_grammars)
+        self._last_picked_grammar = ""
         prompt = f"""
 Create a clean, spacious "🔁 <b>{session_title.upper()} — STEP 1 OF 4</b>" in Telegram HTML for these 2 terms:
 {terms_info}
 
 OPTIONAL TOPIC SPARK (ONLY if Term 1 is versatile across general life — IGNORE if Term 1 has its own specific domain like blades/cinema/fantasy, crime, sports, finance, dating, venting, etc.!): {ctx}
 DYNAMIC CHALLENGE FORMAT FOR STEP 1: {archetype}
-ASSIGNED OPTIONAL B2/C1 GRAMMAR SUGGESTION (USE THIS EXACT STRUCTURE): {grammar_sug}
 USER'S RECURRING L1-SPANISH TO L2-ENGLISH ERROR PATTERNS: {errors_info}
 
 CRITICAL FORMATTING RULES:
@@ -2423,59 +2483,6 @@ CRITICAL FORMATTING RULES:
 """
         return self._ensure_grammar_examples(self._call_gemini(prompt), grammar_sug)
 
-    def generate_weekend_prepositions_test(
-        self,
-        accumulated_terms: list[dict[str, Any]],
-        *,
-        recent_grammars: list[str] | None = None,
-    ) -> str:
-        terms_info = json.dumps(accumulated_terms, ensure_ascii=False)
-        ctx = self._pick_practice_context(1)[0]
-        tenses_a = ", ".join(self._pick_random_tense_forms(3))
-        tenses_b = ", ".join(self._pick_random_tense_forms(3))
-        grammar_sug = self._pick_grammar_suggestion(recent_grammars=recent_grammars)
-        prompt = f"""
-Create a clean, spacious "🧩 <b>COLLOCATIONS &amp; PREPOSITIONS — STEP 1 OF 3</b>" in Telegram HTML using these 2 terms:
-{terms_info}
-
-OPTIONAL TOPIC SPARK (ONLY if Term 1 is versatile — otherwise match Term 1's authentic primary_context!): {ctx}
-ASSIGNED OPTIONAL B2/C1 GRAMMAR SUGGESTION (USE THIS EXACT STRUCTURE): {grammar_sug}
-
-CRITICAL FORMATTING RULES:
-- Put `<!-- SPLIT -->` between Term 1's card, Term 2's card, and the Step 1 challenge.
-- ALWAYS leave a blank line (`\\n\\n`) between EVERY section/field and EVERY `<blockquote>` box!
-- SPOILER RULE: Wrap **ONLY** the concise Spanish meaning inside `<tg-spoiler><b>...</b></tg-spoiler>`. NEVER hide Definition, Primary Context, or Other Context!
-- For EACH term show:
-
-<b><u>TERM IN CAPS</u></b>  <code>/[IPA]/</code>  <i>([syllable-STRESS])</i>
-
-🇪🇸 <b>SPANISH MEANING:</b> <tg-spoiler><b>[ONLY the concise Spanish meaning]</b></tg-spoiler>
-
-📖 <b>DEFINITION:</b> [Concise English definition — NOT hidden]
-
-🎯 <b>PRIMARY CONTEXT:</b> [Primary context — NOT hidden]
-
-🔄 <b>OTHER CONTEXT:</b> [Other context/nuance — NOT hidden]
-
-[ALWAYS INCLUDE THIS GEOGRAPHIC SCOPE LINE — NEVER OMIT:
-- If generalized international English: `🌐 <b>GLOBAL ENGLISH:</b> Widely used &amp; understood worldwide (🇺🇸 🇬🇧 🇨🇦 🇦🇺).`
-- If notably regional in 🇺🇸 US, 🇬🇧 UK, 🇦🇺 AU, 🇨🇦 CA, etc.: `🇺🇸🇬🇧 <b>REGIONAL USAGE:</b> [1 crisp English sentence starting with country flag emoji(s) explaining where it is common vs less common]`]
-
-[ONLY IF this term carries casual slang, dating/intimacy, raw venting/anger, banter, or taboo/offensive register (OMIT completely for neutral terms!):
-🟢🟢🟢/🟡🟡🟡/🔴🔴🔴 <b>SOCIAL REGISTER &amp; PRUDENCE:</b> [1 crisp English sentence starting with TRIPLE emoji: 🟢🟢🟢 safe casual slang | 🟡🟡🟡 raw/venting — friends only | 🔴🔴🔴 insult/taboo — extreme caution]]
-
-💬 <b>EXAMPLES (3 VARIED FORMS):</b> (`{tenses_a}` for Term 1, `{tenses_b}` for Term 2, 3 separate `<blockquote>` boxes separated by blank lines)
-
-- Then after `<!-- SPLIT -->`, build <b>STEP 1 OF 3</b> for the <b>first term</b> with blank lines between every block:
-  * `🎯 <b>COLLOCATIONS &amp; PREPOSITIONS — STEP 1 OF 3</b>`
-  * `📌 <b>TARGET TERM:</b> <b><u>[TERM 1]</u></b>`
-  * `🌍 <b>CONTEXT &amp; SCENARIO:</b> <b>[Authentic Context matching Term 1's primary_context]</b>`
-  * `✍️ <b>CHALLENGE:</b>` 1–2 vivid sentences rooted 100% in Term 1's real context with `<code>[ ___ ]</code>` for the missing preposition/particle or collocation.
-  * `🧩 <b>SUGGESTED GRAMMAR (OPTIONAL — NOT GRADED):</b> <code>{grammar_sug}</code>` + `📐 <b>HOW IT WORKS:</b> <i>[1 crisp explanation]</i>` + 6 `<blockquote>` varied examples (separated by blank lines) that **DO NOT contain the target terms**.
-- Use ONLY Telegram HTML (`<b>`, `<u>`, `<i>`, `<code>`, `<tg-spoiler>`, `<blockquote>`).
-"""
-        return self._ensure_grammar_examples(self._call_gemini(prompt), grammar_sug)
-
     def generate_weekend_free_production(
         self,
         old_terms: list[dict[str, Any]],
@@ -2568,6 +2575,7 @@ CRITICAL FORMATTING RULES:
         top_errors: list[dict[str, Any]] | None = None,
         *,
         recent_grammars: list[str] | None = None,
+        grammar_bank: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         """
         Evalúa la respuesta del usuario y guía la sesión interactiva:
@@ -2624,13 +2632,41 @@ CRITICAL FORMATTING RULES:
 
         next_ctx, alt_ctx = (self._pick_practice_context(2) + ["Breaking news & public debates"])[:2]
         session_used_archetypes = list(active_challenge.get("used_archetypes") or []) if active_challenge else []
-        next_archetype = self._pick_challenge_archetype(recent_archetypes=session_used_archetypes)
-        next_archetype_label = next_archetype.split(" — ", 1)[0].strip()
         session_used_grammars = list(active_challenge.get("used_grammars") or []) if active_challenge else []
-        next_grammar = self._pick_grammar_suggestion(
-            recent_grammars=list(recent_grammars or []) + session_used_grammars
+        next_step_num = min(total_steps, current_step + 1) if current_step < total_steps else total_steps
+        is_final_synth = (
+            current_step < total_steps
+            and next_step_num == total_steps
+            and len(target_terms) >= 2
+            and total_steps not in (2, 4)
+            and session_type not in ("fluency_sprint", "micro_debate")
         )
-        next_grammar_cue, next_grammar_starter = self._get_grammar_sync_info(next_grammar)
+        round_for_next = (
+            1
+            if total_steps <= 3
+            else (2 if next_step_num % 2 == 0 else 1)
+        )
+        needs_next_grammar = (
+            current_step < total_steps
+            and session_type not in ("fluency_sprint", "micro_debate")
+            and (is_final_synth or total_steps <= 3 or round_for_next == 2)
+        )
+        if current_step < total_steps:
+            next_archetype = self._pick_challenge_archetype(recent_archetypes=session_used_archetypes)
+            next_archetype_label = next_archetype.split(" — ", 1)[0].strip()
+        else:
+            next_archetype = ""
+            next_archetype_label = ""
+        if needs_next_grammar:
+            next_grammar = self._pick_grammar_suggestion(
+                grammar_bank=grammar_bank,
+                recent_grammars=list(recent_grammars or []) + session_used_grammars,
+            )
+            next_grammar_cue, next_grammar_starter = self._get_grammar_sync_info(next_grammar)
+        else:
+            self._last_picked_grammar = ""
+            next_grammar = ""
+            next_grammar_cue, next_grammar_starter = "", ""
         all_terms_plain = ", ".join(t.strip().upper() for t in target_terms if t.strip())
 
         grammar_eval_rule = (
@@ -2646,7 +2682,7 @@ CRITICAL FORMATTING RULES:
         if current_step < total_steps:
             next_step_num = current_step + 1
             next_dots = self._step_dots(next_step_num, total_steps)
-            if next_step_num == total_steps and len(target_terms) >= 2 and total_steps != 4:
+            if is_final_synth:
                 all_terms_html = " + ".join(
                     f"<b><u>{t.strip().upper()}</u></b>" for t in target_terms if t.strip()
                 )
@@ -2894,12 +2930,17 @@ EVALUATION RULES:
         )
         parsed = self._extract_json(raw)
         if isinstance(parsed, dict):
+            if audio_bytes is not None and not user_text and not lt_matches and parsed.get("is_valid_attempt", True):
+                transcript_str = str(parsed.get("transcription") or "").strip()
+                if transcript_str:
+                    lt_matches = self._check_with_languagetool(transcript_str)
             parsed["languagetool_matches"] = lt_matches
             if current_step < total_steps:
-                parsed["suggested_grammar"] = next_grammar
+                if next_grammar:
+                    parsed["suggested_grammar"] = next_grammar
                 if next_archetype_label:
                     parsed["challenge_archetype"] = next_archetype_label
-                if parsed.get("next_step_prompt"):
+                if parsed.get("next_step_prompt") and next_grammar:
                     parsed["next_step_prompt"] = self._ensure_grammar_examples(
                         str(parsed["next_step_prompt"]), next_grammar
                     )
@@ -3193,34 +3234,52 @@ Follow this EXACT visual template for `formatted_html` (ALWAYS leaving blank lin
         integrando vocabulario del usuario y manteniendo evaluación gramatical estricta.
         """
         chosen_options = random.sample(WRITING_TOPICS, min(4, len(WRITING_TOPICS)))
-        all_user_vocab: list[dict[str, str]] = [
-            {
-                "term": t["term"],
-                "meaning": t.get("meaning", ""),
-                "primary_context": t.get("primary_context", ""),
-                "other_context": t.get("other_context", ""),
-                "collocations": t.get("collocations", ""),
-            }
-            for t in learned_terms
-        ]
-        existing_lower = {t["term"].lower() for t in learned_terms}
+        vocab_pool: list[dict[str, str]] = []
+        existing_lower: set[str] = set()
         for qw in custom_queued_words or []:
-            if qw.strip() and qw.strip().lower() not in existing_lower:
-                all_user_vocab.append({"term": qw.strip(), "meaning": "", "collocations": ""})
-                existing_lower.add(qw.strip().lower())
+            clean_qw = str(qw or "").strip()
+            if clean_qw and clean_qw.lower() not in existing_lower:
+                vocab_pool.append({"term": clean_qw, "meaning": "", "collocations": ""})
+                existing_lower.add(clean_qw.lower())
 
-        term_names = [t["term"] for t in all_user_vocab]
-        terms_info = json.dumps(all_user_vocab, ensure_ascii=False)
+        def _score_writing_candidate(rec: dict[str, Any]) -> tuple[int, int, float]:
+            is_weak = 1 if (rec.get("is_leech") or rec.get("user_flagged_hard") or int(rec.get("weakness_streak", 0) or 0) > 0) else 0
+            revs = int(rec.get("reviews_count", 0) or 0)
+            return (is_weak, -min(revs, 6), random.random())
+
+        ranked_terms = sorted(
+            [t for t in learned_terms if str(t.get("term", "")).strip()],
+            key=_score_writing_candidate,
+            reverse=True,
+        )
+        for t in ranked_terms:
+            t_name = str(t.get("term", "")).strip()
+            if t_name.lower() in existing_lower:
+                continue
+            vocab_pool.append(
+                {
+                    "term": t_name,
+                    "meaning": t.get("meaning", ""),
+                    "primary_context": t.get("primary_context", ""),
+                    "other_context": t.get("other_context", ""),
+                    "collocations": t.get("collocations", ""),
+                }
+            )
+            existing_lower.add(t_name.lower())
+            if len(vocab_pool) >= 14:
+                break
+
+        terms_info = json.dumps(vocab_pool, ensure_ascii=False)
         options_info = json.dumps(chosen_options, ensure_ascii=False)
         errors_info = json.dumps(top_errors or [], ensure_ascii=False)
 
         prompt = f"""
-Create the "✍️ <b>WEEKLY WRITING CHALLENGE (GRAMMAR & STYLE FOCUS)</b>" in clean Telegram HTML.
+Create the "✍️ <b>WEEKLY WRITING CHALLENGE (GRAMMAR & STYLE FOCUS)</b>" in clean Telegram HTML inside `formatted_html`, and return the EXACT 4–6 terms you featured inside `suggested_terms`.
 
 4 ACCESSIBLE GENERAL LIFE TOPIC IDEAS TO OFFER THE USER (DO NOT add technical/software/corporate-meeting jargon):
 {options_info}
 
-USER'S COMPLETE VOCABULARY BANK (learned + user-added):
+CURATED VOCABULARY CANDIDATES (weak + queued + active bank):
 {terms_info}
 
 RECURRING L1-SPANISH ERROR PATTERNS TO TARGET:
@@ -3239,13 +3298,25 @@ RULES:
 🌍 <b>OPTION D:</b> <i>[Concise, inviting prompt aligned with Option 4 &amp; suggested vocab]</i>
 
   Tell the user they can pick **WHICHEVER ONE THEY PREFER** (or write about any topic of their own choice!).
-- From the user's vocabulary bank above, suggest 4–6 terms whose real contexts genuinely fit those 4 options cleanly (prefer versatile expressions, or make sure one of the 4 options naturally fits any specialized term's real domain!) listed cleanly with `• <b><u>TERM</u></b> — <tg-spoiler>[concise Spanish meaning]</tg-spoiler>` (NO `<blockquote>` boxes!).
+- From the curated vocabulary candidates above, choose ONLY 4–6 terms whose real contexts genuinely fit those 4 options cleanly (prefer versatile expressions, or make sure one of the 4 options naturally fits any specialized term's real domain!) listed cleanly with `• <b><u>TERM</u></b> — <tg-spoiler>[concise Spanish meaning]</tg-spoiler>` (NO `<blockquote>` boxes!). Copy those exact 4–6 chosen term strings into `suggested_terms`.
 - Ask the user to write **one cohesive 4–6 sentence paragraph** on their chosen option using at least **2–3 suggested terms**, natural connectors, and clean grammar (watching out for any recurring pattern listed above if non-empty).
 - Mention clearly that feedback will cover **✅ What you did well**, **❌ What to fix**, and **💡 Suggestions &amp; C1 Upgrade**.
 - Use ONLY Telegram HTML (`<b>`, `<u>`, `<i>`, `<code>`, `<tg-spoiler>`). DO NOT use `<blockquote>` in this prompt.
 """
-        html_msg = self._call_gemini(prompt)
-        return html_msg, term_names
+        raw = self._call_gemini(prompt, response_schema=WEEKLY_WRITING_SCHEMA)
+        parsed = self._extract_json(raw)
+        html_msg = str(parsed.get("formatted_html") or "").strip() if isinstance(parsed, dict) else str(raw).strip()
+        suggested_raw = parsed.get("suggested_terms") if isinstance(parsed, dict) else []
+        suggested_clean: list[str] = []
+        seen_sug: set[str] = set()
+        for item in suggested_raw or []:
+            s = str(item or "").strip()
+            if s and s.lower() not in seen_sug:
+                seen_sug.add(s.lower())
+                suggested_clean.append(s)
+        if not suggested_clean:
+            suggested_clean = [c["term"] for c in vocab_pool[:6] if c.get("term")]
+        return html_msg, suggested_clean[:8]
 
     def evaluate_weekly_writing(
         self,
@@ -3259,8 +3330,15 @@ RULES:
         Organizada con emojis claros (Qué hiciste bien, Qué corregir y Sugerencias + Versión C1)
         y saltos de línea entre cada bloque.
         """
+        lt_matches = self._check_with_languagetool(user_text) if user_text else []
         challenge_context = json.dumps(active_challenge, ensure_ascii=False)
         user_input_section = f"\nUSER WRITING SUBMISSION:\n{user_text}" if user_text else ""
+        lt_section = (
+            f"\nLANGUAGETOOL DETERMINISTIC CHECKS (en-US, motherTongue=es):\n{json.dumps(lt_matches, ensure_ascii=False)}\n"
+            "Verify these deterministic catches cleanly (report genuine spelling/grammar/collocation errors in `What to fix` and `error_patterns`; ignore harmless proper nouns)."
+            if lt_matches
+            else ""
+        )
 
         prompt = f"""
 You are evaluating the user's **WEEKLY WRITING CHALLENGE**. Be rigorous with grammar, connectors, prepositions, and natural C1 style, while keeping the feedback super clean, organized with emojis, concise, and with a blank line (`\\n\\n`) between every section.
@@ -3268,6 +3346,7 @@ You are evaluating the user's **WEEKLY WRITING CHALLENGE**. Be rigorous with gra
 CHALLENGE CONTEXT:
 {challenge_context}
 {user_input_section}
+{lt_section}
 
 Rules:
 0. VALID ATTEMPT CHECK (`is_valid_attempt`): If the submission is empty, silent audio, noise, a 1-2 word accidental text, or clearly does not attempt the writing challenge at all, set `is_valid_attempt: false`, `evaluations: []`, `writing_metrics: null`, and NEVER invent a response or grade it! Set `is_valid_attempt: true` whenever they genuinely attempted the writing exercise.
@@ -3301,7 +3380,14 @@ Rules:
 Set `next_step_prompt` to null. In `evaluations`, mark each target term they used with `passed: true`/`false` and FSRS `rating` (`1..4`). Extract any L1-Spanish transfer mistakes into `error_patterns`. Set `pronunciation_notes` to null unless audio was sent.
 """
         raw = self._call_gemini(prompt, audio_bytes=audio_bytes, response_schema=EVALUATION_SCHEMA)
-        return self._extract_json(raw)
+        parsed = self._extract_json(raw)
+        if isinstance(parsed, dict):
+            if audio_bytes is not None and not user_text and not lt_matches and parsed.get("is_valid_attempt", True):
+                transcript_str = str(parsed.get("transcription") or "").strip()
+                if transcript_str:
+                    lt_matches = self._check_with_languagetool(transcript_str)
+            parsed["languagetool_matches"] = lt_matches
+        return parsed
 
     # -------------------------------------------------------------------------
     # 9. Entrenamiento de Fluidez Oral (/fluent — Nation's 4th Strand)

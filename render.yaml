@@ -30,3 +30,5 @@ services:
         sync: false
       - key: GITHUB_TOKEN
         sync: false
+      - key: WIDGET_TOKEN
+        sync: false
