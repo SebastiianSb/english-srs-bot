@@ -171,16 +171,14 @@ def _build_schedule_overview() -> dict[str, Any]:
             "subtitle": "Auto-skips Colombian public holidays",
             "active_today": not consolidation,
             "items": [
+                {"time": "07:00 AM", "cmd": "/quiz", "label": "Daily Contextual Vocab Quiz", "note": "Daily • 10 MCQs (A–D)"},
                 {"time": "08:00 AM", "cmd": "/review", "label": "Early Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
-                {"time": "09:20 AM", "cmd": "/new · /street", "label": "Daily C1 (Mon/Wed/Fri) · Street (Tue/Thu)", "note": "3 terms • 7 steps • random category"},
-                {"time": "10:40 AM", "cmd": "/read", "label": "Morning Context Reading", "note": "Article + HVPT Audio + Quiz"},
+                {"time": "09:00 AM", "cmd": "/new · /street", "label": "Daily C1 (Mon/Wed/Fri) · Street (Tue/Thu)", "note": "3 terms • 7 steps • random category"},
+                {"time": "10:20 AM", "cmd": "/read", "label": "Morning Context Reading", "note": "Article + HVPT Audio + Quiz"},
                 {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
-                {"time": "12:00 PM", "cmd": "/fluent · /debate", "label": "Fluency 4-3-2 (Mon/Wed/Fri) · Debate (Tue)", "note": "Voice drill"},
-                {"time": "01:10 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
+                {"time": "02:00 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
                 {"time": "03:10 PM", "cmd": "/review", "label": "Afternoon FSRS Review", "note": "4 steps • Retrieval-First"},
-                {"time": "03:40 PM", "cmd": "/link", "label": "Connected Speech Lab", "note": "Natural speed linking"},
-                {"time": "06:00 PM", "cmd": "/mix", "label": "Adaptive Mix Quiz", "note": "10 varied MCQs (A–D)"},
-                {"time": "07:40 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
+                {"time": "06:00 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
                 {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays • Multi-select to reinforce"},
                 {"time": "09:15 PM", "cmd": "/review", "label": "Nightly Spaced Review", "note": "4 steps • Retrieval-First"},
             ],
@@ -6668,10 +6666,10 @@ async def post_init(application: Application) -> None:
         id="early_morning_review",
         replace_existing=True,
     )
-    # Alternancia semanal 09:20 AM (días hábiles): Lun/Mié/Vie -> /new | Mar/Jue -> /street
+    # Alternancia semanal 09:00 AM (días hábiles): Lun/Mié/Vie -> /new | Mar/Jue -> /street
     scheduler.add_job(
         job_morning_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=20, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=0, timezone=BOGOTA_TZ),
         kwargs={"mode": "standard", "schedule_mode": "weekday"},
         args=[application],
         id="morning_new_terms",
@@ -6679,7 +6677,7 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_morning_new_terms,
-        CronTrigger(day_of_week="tue,thu", hour=9, minute=20, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="tue,thu", hour=9, minute=0, timezone=BOGOTA_TZ),
         kwargs={"mode": "street", "schedule_mode": "weekday"},
         args=[application],
         id="morning_street_terms",
@@ -6700,18 +6698,19 @@ async def post_init(application: Application) -> None:
         id="afternoon_practice",
         replace_existing=True,
     )
-    scheduler.add_job(
-        job_vocab_quiz,
-        CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
-        args=[application],
-        id="weekday_contextual_quiz",
-        replace_existing=True,
-    )
+    # PAUSADO en semana (sigue disponible manualmente con /mix):
+    # scheduler.add_job(
+    #     job_vocab_quiz,
+    #     CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone=BOGOTA_TZ),
+    #     kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
+    #     args=[application],
+    #     id="weekday_contextual_quiz",
+    #     replace_existing=True,
+    # )
     # HUNT YOUR OWN BUG (Miércoles 07:40 PM — Delayed Self-Correction con tus propios errores reales)
     scheduler.add_job(
         job_bug_hunt,
-        CronTrigger(day_of_week="wed", hour=19, minute=40, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="wed", hour=18, minute=0, timezone=BOGOTA_TZ),
         kwargs={"schedule_mode": "weekday"},
         args=[application],
         id="weekday_bug_hunt",
@@ -6783,10 +6782,10 @@ async def post_init(application: Application) -> None:
     )
 
     # LECTURAS EN CONTEXTO + AUDIO (Sin evaluación)
-    # Weekdays (no festivos): 10:40 AM (/read) y 01:10 PM (/listen). La 2.ª /read de 2:00 PM queda bajo demanda.
+    # Weekdays (no festivos): 10:20 AM (/read) y 02:00 PM (/listen).
     scheduler.add_job(
         job_daily_reading,
-        CronTrigger(day_of_week="mon-fri", hour=10, minute=40, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon-fri", hour=10, minute=20, timezone=BOGOTA_TZ),
         kwargs={"schedule_mode": "weekday"},
         args=[application],
         id="weekday_morning_reading",
@@ -6815,7 +6814,7 @@ async def post_init(application: Application) -> None:
     # LECTURA LISTENING-FIRST (Audio + Quiz primero, botón para texto)
     scheduler.add_job(
         job_daily_reading,
-        CronTrigger(day_of_week="mon-fri", hour=13, minute=10, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon-fri", hour=14, minute=0, timezone=BOGOTA_TZ),
         kwargs={"listening_first": True, "schedule_mode": "weekday"},
         args=[application],
         id="weekday_listening_first_reading",
@@ -6849,32 +6848,34 @@ async def post_init(application: Application) -> None:
     )
 
     # FLUENCY SPRINT 4-3-2 (Lun, Mié, Vie 12:00 PM) + HOT TAKE MICRO-DEBATE (Mar 12:00 PM)
-    scheduler.add_job(
-        job_fluency_sprint,
-        CronTrigger(day_of_week="mon,wed,fri", hour=12, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="fluency_sprint",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_micro_debate,
-        CronTrigger(day_of_week="tue", hour=12, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_micro_debate",
-        replace_existing=True,
-    )
+    # PAUSADOS en semana (siguen disponibles manualmente con /fluent y /debate):
+    # scheduler.add_job(
+    #     job_fluency_sprint,
+    #     CronTrigger(day_of_week="mon,wed,fri", hour=12, minute=0, timezone=BOGOTA_TZ),
+    #     kwargs={"schedule_mode": "weekday"},
+    #     args=[application],
+    #     id="fluency_sprint",
+    #     replace_existing=True,
+    # )
+    # scheduler.add_job(
+    #     job_micro_debate,
+    #     CronTrigger(day_of_week="tue", hour=12, minute=0, timezone=BOGOTA_TZ),
+    #     kwargs={"schedule_mode": "weekday"},
+    #     args=[application],
+    #     id="weekday_micro_debate",
+    #     replace_existing=True,
+    # )
 
     # CONNECTED SPEECH LAB (/link) — Semana 03:40 PM (hábiles), Fin de semana/Festivos 05:00 PM
-    scheduler.add_job(
-        job_connected_speech_drill,
-        CronTrigger(day_of_week="mon-fri", hour=15, minute=40, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_connected_speech",
-        replace_existing=True,
-    )
+    # PAUSADO en semana (sigue disponible manualmente con /link):
+    # scheduler.add_job(
+    #     job_connected_speech_drill,
+    #     CronTrigger(day_of_week="mon-fri", hour=15, minute=40, timezone=BOGOTA_TZ),
+    #     kwargs={"schedule_mode": "weekday"},
+    #     args=[application],
+    #     id="weekday_connected_speech",
+    #     replace_existing=True,
+    # )
     scheduler.add_job(
         job_connected_speech_drill,
         CronTrigger(day_of_week="mon-sun", hour=17, minute=0, timezone=BOGOTA_TZ),
@@ -6904,7 +6905,7 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=5, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon,wed,fri", hour=8, minute=45, timezone=BOGOTA_TZ),
         kwargs={"mode": "standard", "schedule_mode": "weekday"},
         args=[application],
         id="prewarm_weekday_new_terms",
@@ -6912,7 +6913,7 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_new_terms,
-        CronTrigger(day_of_week="tue,thu", hour=9, minute=5, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="tue,thu", hour=8, minute=45, timezone=BOGOTA_TZ),
         kwargs={"mode": "street", "schedule_mode": "weekday"},
         args=[application],
         id="prewarm_weekday_street_terms",
@@ -6920,7 +6921,7 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_reading,
-        CronTrigger(day_of_week="mon-fri", hour=10, minute=25, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon-fri", hour=10, minute=5, timezone=BOGOTA_TZ),
         kwargs={"listening_first": False, "schedule_mode": "weekday"},
         args=[application],
         id="prewarm_weekday_morning_reading",
@@ -6928,20 +6929,21 @@ async def post_init(application: Application) -> None:
     )
     scheduler.add_job(
         job_prewarm_reading,
-        CronTrigger(day_of_week="mon-fri", hour=12, minute=55, timezone=BOGOTA_TZ),
+        CronTrigger(day_of_week="mon-fri", hour=13, minute=45, timezone=BOGOTA_TZ),
         kwargs={"listening_first": True, "schedule_mode": "weekday"},
         args=[application],
         id="prewarm_weekday_listening_reading",
         replace_existing=True,
     )
-    scheduler.add_job(
-        job_prewarm_vocab_quiz,
-        CronTrigger(day_of_week="mon-fri", hour=17, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
-        args=[application],
-        id="prewarm_weekday_mix_quiz",
-        replace_existing=True,
-    )
+    # PAUSADO (correspondía al /mix de 6:00 PM en semana):
+    # scheduler.add_job(
+    #     job_prewarm_vocab_quiz,
+    #     CronTrigger(day_of_week="mon-fri", hour=17, minute=45, timezone=BOGOTA_TZ),
+    #     kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
+    #     args=[application],
+    #     id="prewarm_weekday_mix_quiz",
+    #     replace_existing=True,
+    # )
     scheduler.add_job(
         job_prewarm_vocab_quiz,
         CronTrigger(day_of_week="mon-sun", hour=13, minute=45, timezone=BOGOTA_TZ),
