@@ -123,6 +123,7 @@ All endpoints below require `X-Widget-Token: <WIDGET_TOKEN>` header (or `?token=
 - `english_apis.py` — Azure AI Speech REST Pronunciation Assessment, `dictionaryapi.dev` lookups + native human audio, Datamuse spell/idiom validation.
 - `charts.py` — Thread-safe OO Matplotlib 4-panel dark-mode progress dashboard renderer.
 - `render.yaml` & `.env.example` — Deployment blueprint and documented environment variables.
+- `mobile/` — Standalone **React Native + Expo SDK 58** iOS & Android app (*English SRS*), completely isolated from the Python/Render runtime and connected via `/status`, `/widget`, and `/api/desktop/*` with `SecureStore` credentials, Cobalt & Mint Coach Light/Dark UI, WAV voice recording for Azure Speech, local reminders (sound + vibration), and EAS Update / APK builds (see [`mobile/README.md`](mobile/README.md)).
 
 ---
 
