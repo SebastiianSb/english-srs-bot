@@ -9,8 +9,10 @@ import {
   Trophy,
   XCircle,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Animated,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -53,11 +55,28 @@ export function ActiveSessionModal() {
 
   const [draft, setDraft] = useState('');
   const [textOpenForVoice, setTextOpenForVoice] = useState(false);
+  const [sendingKind, setSendingKind] = useState<'text' | 'audio' | null>(null);
+  const pulseAnim = useRef(new Animated.Value(0.35)).current;
 
   const active = state.active_challenge;
   const modSpec = active ? MODULE_BY_COMMAND[active.session_type] : undefined;
   const isVoiceFirst = Boolean(modSpec?.voiceFirst);
   const sending = busyAction === 'reply';
+
+  useEffect(() => {
+    if (!sending) {
+      pulseAnim.setValue(0.35);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1, duration: 550, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.35, duration: 550, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulseAnim, sending]);
 
   const registerHint = useMemo(() => {
     if (!active) return '';
@@ -68,40 +87,104 @@ export function ActiveSessionModal() {
     const clean = draft.trim();
     if (!clean || sending) return;
     triggerHaptic('light');
-    const res = await submitReply({ text: clean });
-    if (res) {
-      setDraft('');
-      triggerHaptic(res.passed ? 'success' : 'error');
+    setSendingKind('text');
+    try {
+      const res = await submitReply({ text: clean });
+      if (res) {
+        setDraft('');
+        triggerHaptic(res.passed ? 'success' : 'error');
+      }
+    } finally {
+      setSendingKind(null);
     }
   };
 
   const handleSendAudio = async (audioB64: string, durationSec: number) => {
-    const res = await submitReply({ audio_b64: audioB64, duration: durationSec });
-    if (res) {
-      triggerHaptic(res.passed ? 'success' : 'error');
+    setSendingKind('audio');
+    try {
+      const res = await submitReply({ audio_b64: audioB64, duration: durationSec });
+      if (res) {
+        triggerHaptic(res.passed ? 'success' : 'error');
+      }
+    } finally {
+      setSendingKind(null);
     }
   };
 
-  // Completed / empty state
+  // Completed session recap: keep full chat visible until next session starts
   if (!active && !lastEvalBanner) {
+    const hasHistory = state.chat_history.length > 0;
     return (
       <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <SessionTopBar title="Practice Session" palette={palette} onClose={closeModal} />
-        <View style={styles.emptyWrap}>
-          <View style={[styles.emptyIcon, { backgroundColor: palette.emeraldSoft }]}>
-            <Trophy size={40} color={palette.emerald} strokeWidth={2.3} />
+        <SessionTopBar
+          title={hasHistory ? 'Session Recap' : 'Practice Session'}
+          progress={hasHistory ? 1 : undefined}
+          progressLabel={hasHistory ? 'Done' : undefined}
+          barColor={palette.emerald}
+          palette={palette}
+          onClose={closeModal}
+        />
+        {hasHistory ? (
+          <>
+            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+              <TactileCard palette={palette} accentColor={palette.emerald} lipColor={palette.emeraldLip}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm }}>
+                  <Trophy size={24} color={palette.emerald} strokeWidth={2.5} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.emptyTitle, { color: palette.textPrimary, fontSize: 18 }]}>
+                      Session Completed
+                    </Text>
+                    <Text style={[styles.emptySub, { color: palette.textSecondary, textAlign: 'left', fontSize: 13 }]}>
+                      Full recap stays here until you start the next challenge.
+                    </Text>
+                  </View>
+                </View>
+              </TactileCard>
+              {state.chat_history.map((item) => (
+                <TactileCard
+                  key={item.id}
+                  palette={palette}
+                  accentColor={item.role === 'user' ? palette.cobalt : palette.border}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <BadgePill
+                      label={item.role === 'user' ? 'YOU' : item.title || item.kind.toUpperCase()}
+                      bg={item.role === 'user' ? palette.cobaltSoft : palette.surfaceMuted}
+                      fg={item.role === 'user' ? palette.cobaltText : palette.textSecondary}
+                    />
+                    {item.time_label ? (
+                      <Text style={[styles.stepMono, { color: palette.textMuted, fontSize: 11 }]}>{item.time_label}</Text>
+                    ) : null}
+                  </View>
+                  <StructuredContent
+                    sections={item.sections}
+                    spoilers={item.spoilers}
+                    palette={palette}
+                  />
+                </TactileCard>
+              ))}
+            </ScrollView>
+            <View style={[styles.composer, { backgroundColor: palette.surface, borderTopColor: palette.border, paddingBottom: Math.max(SPACING.md, insets.bottom + 4) }]}>
+              <TactileButton title="Close" variant="primary" fullWidth palette={palette} onPress={closeModal} />
+            </View>
+          </>
+        ) : (
+          <View style={styles.emptyWrap}>
+            <View style={[styles.emptyIcon, { backgroundColor: palette.emeraldSoft }]}>
+              <Trophy size={40} color={palette.emerald} strokeWidth={2.3} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>No Active Session</Text>
+            <Text style={[styles.emptySub, { color: palette.textSecondary }]}>
+              Pick any drill from Today or Modules to start a fresh guided workout.
+            </Text>
+            <TactileButton
+              title="Back to Modules"
+              palette={palette}
+              onPress={closeModal}
+              style={{ marginTop: SPACING.md }}
+            />
           </View>
-          <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>No Active Session</Text>
-          <Text style={[styles.emptySub, { color: palette.textSecondary }]}>
-            Pick any drill from Today or Modules to start a fresh guided workout.
-          </Text>
-          <TactileButton
-            title="Back to Modules"
-            palette={palette}
-            onPress={closeModal}
-            style={{ marginTop: SPACING.md }}
-          />
-        </View>
+        )}
       </View>
     );
   }
@@ -381,15 +464,14 @@ export function ActiveSessionModal() {
           </ScrollView>
 
           <TactileButton
-            title={lastEvalBanner.completed ? 'Done' : 'Continue'}
+            title={lastEvalBanner.completed ? 'View Full Recap' : 'Continue'}
             variant={lastEvalBanner.completed ? 'primary' : lastEvalBanner.passed ? 'success' : 'coral'}
             fullWidth
             palette={palette}
             style={{ marginTop: SPACING.md }}
             onPress={() => {
-              const wasDone = lastEvalBanner.completed;
+              // Keep the recap modal open when completed so user can review the whole session
               clearEvalBanner();
-              if (wasDone) closeModal();
             }}
           />
         </View>
@@ -405,6 +487,41 @@ export function ActiveSessionModal() {
             },
           ]}
         >
+          {sending ? (
+            <Animated.View
+              style={[
+                styles.evaluatingBanner,
+                {
+                  backgroundColor: sendingKind === 'audio' ? palette.emeraldSoft : palette.cobaltSoft,
+                  borderColor: sendingKind === 'audio' ? palette.emerald : palette.cobalt,
+                  opacity: pulseAnim,
+                },
+              ]}
+            >
+              <ActivityIndicator
+                size="small"
+                color={sendingKind === 'audio' ? palette.emerald : palette.cobalt}
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.evaluatingTitle,
+                    { color: sendingKind === 'audio' ? palette.emeraldText : palette.cobaltText },
+                  ]}
+                >
+                  {sendingKind === 'audio'
+                    ? 'Evaluating your voice...'
+                    : 'Evaluating your answer...'}
+                </Text>
+                <Text style={[styles.evaluatingSub, { color: palette.textSecondary }]}>
+                  {sendingKind === 'audio'
+                    ? 'Transcribing & scoring phonemes with Azure Speech'
+                    : 'Checking grammar, collocations & updating FSRS'}
+                </Text>
+              </View>
+            </Animated.View>
+          ) : null}
+
           {isVoiceFirst && !textOpenForVoice ? (
             <View style={{ gap: SPACING.sm }}>
               <VoiceRecorderBar
@@ -456,11 +573,15 @@ export function ActiveSessionModal() {
                     },
                   ]}
                 >
-                  <Send
-                    size={19}
-                    color={draft.trim() ? '#FFFFFF' : palette.textMuted}
-                    strokeWidth={2.5}
-                  />
+                  {sending ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Send
+                      size={19}
+                      color={draft.trim() ? '#FFFFFF' : palette.textMuted}
+                      strokeWidth={2.5}
+                    />
+                  )}
                 </Pressable>
               </View>
             </View>
@@ -550,6 +671,24 @@ const styles = StyleSheet.create({
     borderTopWidth: 1.5,
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.md,
+    gap: SPACING.sm,
+  },
+  evaluatingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+  },
+  evaluatingTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  evaluatingSub: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   inputRow: {
     flexDirection: 'row',

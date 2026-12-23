@@ -2,6 +2,7 @@ import {
   ChevronRight,
   Clock,
   Flame,
+  History,
   Layers,
   Play,
   RefreshCw,
@@ -162,27 +163,38 @@ export function TodayScreen() {
       ) : (
         <View
           style={[
-            styles.heroCard,
+            styles.compactHeroCard,
             { backgroundColor: palette.cobalt, borderBottomColor: palette.cobaltLip },
           ]}
         >
-          <View style={styles.heroTopRow}>
-            <BadgePill label="NEXT UP TODAY" bg="rgba(255,255,255,0.2)" fg="#FFFFFF" />
-            <Text style={styles.heroStep}>{heroMod?.stepsLabel ?? 'Ready'}</Text>
+          <View style={styles.compactHeroTop}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.compactHeroLabel}>NEXT CHALLENGE</Text>
+              <Text numberOfLines={1} style={styles.compactHeroTitle}>
+                {heroMod?.title ?? 'Spaced Review'}
+              </Text>
+            </View>
+            <BadgePill label={heroMod?.stepsLabel ?? 'Ready'} bg="rgba(255,255,255,0.2)" fg="#FFFFFF" />
           </View>
-          <Text style={styles.heroTitle}>{heroMod?.title ?? 'Spaced Review'}</Text>
-          <Text style={styles.heroSub}>
-            {heroMod?.subtitle ?? 'Keep your C1 recall sharp today.'}
-          </Text>
-          <View style={{ marginTop: SPACING.lg }}>
+          <View style={styles.compactHeroActions}>
             <TactileButton
-              title={`Start ${heroMod?.title ?? 'Review'}`}
+              title="Start"
               variant="success"
-              fullWidth
+              compact
               loading={busyAction === `start:${heroCommand ?? 'review'}`}
               palette={palette}
-              icon={<Play size={16} color="#FFFFFF" fill="#FFFFFF" />}
+              style={{ flex: 1 }}
+              icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
               onPress={() => void startModule(heroCommand ?? 'review')}
+            />
+            <TactileButton
+              title="View History"
+              variant="secondary"
+              compact
+              palette={palette}
+              style={{ flex: 1 }}
+              icon={<History size={14} color={palette.textPrimary} strokeWidth={2.5} />}
+              onPress={() => openModal({ type: 'history' })}
             />
           </View>
         </View>
@@ -379,6 +391,34 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.xl,
     borderBottomWidth: 5,
     padding: SPACING.xl,
+  },
+  compactHeroCard: {
+    borderRadius: RADIUS.xl,
+    borderBottomWidth: 4,
+    padding: SPACING.md,
+    gap: SPACING.md,
+  },
+  compactHeroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  compactHeroLabel: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  compactHeroTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+  },
+  compactHeroActions: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
   },
   heroTopRow: {
     flexDirection: 'row',

@@ -457,7 +457,7 @@ export function SessionHistoryModal() {
             </Text>
           </TactileCard>
         ) : (
-          [...state.chat_history].reverse().map((item) => (
+          state.chat_history.map((item) => (
             <TactileCard
               key={item.id}
               palette={palette}
