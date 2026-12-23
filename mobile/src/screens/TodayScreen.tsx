@@ -24,6 +24,55 @@ import {
 import { useApp } from '../context/AppContext';
 import { MODULE_BY_COMMAND, resolveCommandFromSchedule } from '../data/modules';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
+import { ScheduleItem } from '../types/api';
+
+const DAY_TAG_MAP: Record<string, number> = {
+  sun: 0,
+  mon: 1,
+  tue: 2,
+  wed: 3,
+  thu: 4,
+  fri: 5,
+  sat: 6,
+};
+
+function parseScheduleMinutes(rawTime: string): number | null {
+  const m = rawTime.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  if (!m) return null;
+  let hour = parseInt(m[1], 10);
+  const minute = parseInt(m[2], 10);
+  const ampm = m[3].toUpperCase();
+  if (ampm === 'PM' && hour !== 12) hour += 12;
+  if (ampm === 'AM' && hour === 12) hour = 0;
+  return hour * 60 + minute;
+}
+
+function getBogotaNow(): { minutes: number; weekday: number } {
+  const nowUtcMs = Date.now();
+  const bogotaDate = new Date(nowUtcMs - 5 * 60 * 60 * 1000);
+  return {
+    minutes: bogotaDate.getUTCHours() * 60 + bogotaDate.getUTCMinutes(),
+    weekday: bogotaDate.getUTCDay(),
+  };
+}
+
+function pickNextScheduledItem(items: ScheduleItem[], bogotaMinutes: number, bogotaWeekday: number): { item: ScheduleItem; isTomorrow: boolean } | null {
+  const parsed = items
+    .map((item) => {
+      const mins = parseScheduleMinutes(item.time);
+      const dayMatch = item.time.match(/\((sun|mon|tue|wed|thu|fri|sat)\)/i);
+      const requiredDay = dayMatch ? DAY_TAG_MAP[dayMatch[1].toLowerCase()] : null;
+      return { item, mins, requiredDay };
+    })
+    .filter((x): x is { item: ScheduleItem; mins: number; requiredDay: number | null } => x.mins !== null)
+    .filter((x) => x.requiredDay === null || x.requiredDay === bogotaWeekday)
+    .sort((a, b) => a.mins - b.mins);
+
+  if (parsed.length === 0) return null;
+  const upcoming = parsed.find((x) => x.mins > bogotaMinutes);
+  if (upcoming) return { item: upcoming.item, isTomorrow: false };
+  return { item: parsed[0].item, isTomorrow: true };
+}
 
 export function TodayScreen() {
   const {
@@ -41,14 +90,22 @@ export function TodayScreen() {
 
   const activeGroups = state.schedule_data.groups.filter((g) => g.active_today);
   const todayItems = activeGroups.flatMap((g) => g.items);
-  const isStreetDay = [2, 4, 6].includes(new Date().getDay());
+  const bogotaNow = getBogotaNow();
+  const isStreetDay = [2, 4, 6].includes(bogotaNow.weekday);
 
   const activeSession = state.active_challenge;
+  const hasDueReviews = state.due_today > 0;
+  const nextScheduled = pickNextScheduledItem(todayItems, bogotaNow.minutes, bogotaNow.weekday);
+  const scheduledTimeClean = nextScheduled
+    ? nextScheduled.item.time.replace(/\s*\([^)]*\)/g, '').trim()
+    : '07:00 AM';
   const heroCommand = activeSession
     ? null
-    : todayItems.length > 0
-      ? resolveCommandFromSchedule(todayItems[0].cmd, isStreetDay)
-      : 'review';
+    : hasDueReviews
+      ? 'review'
+      : nextScheduled
+        ? resolveCommandFromSchedule(nextScheduled.item.cmd, isStreetDay)
+        : 'review';
   const heroMod = heroCommand ? MODULE_BY_COMMAND[heroCommand] : null;
 
   return (
@@ -169,16 +226,34 @@ export function TodayScreen() {
         >
           <View style={styles.compactHeroTop}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.compactHeroLabel}>NEXT CHALLENGE</Text>
+              <Text style={styles.compactHeroLabel}>
+                {hasDueReviews
+                  ? 'DUE FOR REVIEW'
+                  : nextScheduled?.isTomorrow
+                    ? `ALL DONE TODAY · NEXT TOMORROW`
+                    : 'UP NEXT · SCHEDULED'}
+              </Text>
               <Text numberOfLines={1} style={styles.compactHeroTitle}>
                 {heroMod?.title ?? 'Spaced Review'}
               </Text>
             </View>
-            <BadgePill label={heroMod?.stepsLabel ?? 'Ready'} bg="rgba(255,255,255,0.2)" fg="#FFFFFF" />
+            <BadgePill
+              label={hasDueReviews ? `${state.due_today} due` : scheduledTimeClean}
+              bg="rgba(255,255,255,0.2)"
+              fg="#FFFFFF"
+              mono
+            />
           </View>
+          {!hasDueReviews ? (
+            <Text style={styles.compactHeroNote}>
+              {nextScheduled?.isTomorrow
+                ? `Scheduled for tomorrow at ${scheduledTimeClean} — want to start it early?`
+                : `Scheduled for ${scheduledTimeClean} — want to start it now anyway?`}
+            </Text>
+          ) : null}
           <View style={styles.compactHeroActions}>
             <TactileButton
-              title="Start"
+              title={hasDueReviews ? 'Start Review' : 'Start Anyway'}
               variant="success"
               compact
               loading={busyAction === `start:${heroCommand ?? 'review'}`}
@@ -415,6 +490,12 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '900',
     letterSpacing: -0.2,
+  },
+  compactHeroNote: {
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 17,
   },
   compactHeroActions: {
     flexDirection: 'row',
