@@ -21,7 +21,57 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
+import { MONO_FONT, Palette, RADIUS, SPACING } from '../theme/colors';
+
+/**
+ * Parses lightweight inline Telegram HTML tags (<b>, <u>, <i>) inside flashcard
+ * example sentences into native highlighted spans — never leaking raw tags.
+ */
+function RichExampleText({
+  text,
+  palette,
+}: {
+  text: string;
+  palette: Palette;
+}) {
+  const normalized = String(text || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+
+  const tokenRe = /(<b>\s*<u>[\s\S]*?<\/u>\s*<\/b>|<u>\s*<b>[\s\S]*?<\/b>\s*<\/u>|<b>[\s\S]*?<\/b>|<u>[\s\S]*?<\/u>|<i>[\s\S]*?<\/i>)/gi;
+  const parts = normalized.split(tokenRe).filter(Boolean);
+
+  return (
+    <Text style={[styles.exSent, { color: palette.textPrimary }]}>
+      {parts.map((part, idx) => {
+        const isBoldUnder = /^<(?:b>\s*<u|u>\s*<b)>/i.test(part);
+        const isBold = /^<b>/i.test(part) || isBoldUnder;
+        const isUnder = /^<u>/i.test(part) || isBoldUnder;
+        const clean = part.replace(/<\/?[a-z][^>]*>/gi, '');
+        if (!clean) return null;
+        if (isBold || isUnder) {
+          return (
+            <Text
+              key={idx}
+              style={{
+                fontWeight: '900',
+                fontStyle: 'normal',
+                color: palette.emeraldText,
+                backgroundColor: palette.emeraldSoft,
+              }}
+            >
+              {clean}
+            </Text>
+          );
+        }
+        return <Text key={idx}>{clean}</Text>;
+      })}
+    </Text>
+  );
+}
 
 export function FlashcardsModal() {
   const insets = useSafeAreaInsets();
@@ -128,18 +178,10 @@ export function FlashcardsModal() {
             ))}
           </View>
 
-          <View style={{ width: '100%', gap: SPACING.sm, marginTop: SPACING.xl }}>
+          <View style={{ width: '100%', marginTop: SPACING.xl }}>
             <TactileButton
-              title="Start Another 5 Cards"
-              variant="amber"
-              fullWidth
-              loading={busyAction === 'action:flash_start'}
-              palette={palette}
-              onPress={() => void runAction({ action: 'flash_start', force: true, limit: 5 })}
-            />
-            <TactileButton
-              title="Back"
-              variant="secondary"
+              title="Done"
+              variant="primary"
               fullWidth
               palette={palette}
               onPress={closeModal}
@@ -150,8 +192,22 @@ export function FlashcardsModal() {
     );
   }
 
+  const collocationItems = (card.collocations || '')
+    .split(/[,;•]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   return (
-    <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: Math.max(SPACING.lg, insets.bottom + 8) }]}>
+    <View
+      style={[
+        styles.root,
+        {
+          backgroundColor: palette.background,
+          paddingTop: insets.top,
+          paddingBottom: Math.max(SPACING.md, insets.bottom + 8),
+        },
+      ]}
+    >
       <SessionTopBar
         progress={idx / Math.max(1, total)}
         progressLabel={`${idx + 1}/${total}`}
@@ -161,9 +217,24 @@ export function FlashcardsModal() {
       />
 
       <View style={styles.stage}>
-        <Pressable onPress={toggleFlip} style={styles.cardSlot}>
+        <View style={styles.cardSlot}>
+          {/* Subtle physical deck stack peeking underneath */}
+          {idx + 1 < total ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.deckGhost,
+                {
+                  backgroundColor: palette.surfaceElevated,
+                  borderColor: palette.border,
+                },
+              ]}
+            />
+          ) : null}
+
           {/* Front Face */}
           <Animated.View
+            pointerEvents={flipped ? 'none' : 'auto'}
             style={[
               styles.face,
               {
@@ -174,96 +245,158 @@ export function FlashcardsModal() {
               },
             ]}
           >
-            <View style={styles.faceTop}>
-              <BadgePill
-                label={card.type || 'expression'}
-                bg={palette.amberSoft}
-                fg={palette.amberText}
-              />
-              {card.is_leech ? (
-                <BadgePill label="Leech" bg={palette.coralSoft} fg={palette.coralText} />
-              ) : (
-                <BadgePill label={`${card.interval_days}d`} bg={palette.surfaceMuted} fg={palette.textSecondary} mono />
-              )}
-            </View>
-
-            <View style={styles.frontCenter}>
-              <Text style={[styles.termTitle, { color: palette.textPrimary }]}>{card.term}</Text>
-              {card.pronunciation ? (
-                <Text style={[styles.ipa, { color: palette.cobaltText }]}>{card.pronunciation}</Text>
-              ) : null}
-              {card.syllable_guide ? (
-                <Text style={[styles.syllable, { color: palette.textMuted }]}>{card.syllable_guide}</Text>
-              ) : null}
-              <View style={{ marginTop: SPACING.md }}>
-                <AudioPlayChip
-                  label="Pronounce"
-                  kind="term"
-                  term={card.term}
-                  palette={palette}
+            <Pressable onPress={toggleFlip} style={styles.frontFill}>
+              <View style={styles.faceTop}>
+                <BadgePill
+                  label={(card.type || 'expression').toUpperCase()}
+                  bg={palette.amberSoft}
+                  fg={palette.amberText}
                 />
+                {card.is_leech ? (
+                  <BadgePill label="LEECH" bg={palette.coralSoft} fg={palette.coralText} />
+                ) : (
+                  <BadgePill label={`${card.interval_days}d`} bg={palette.surfaceMuted} fg={palette.textSecondary} mono />
+                )}
               </View>
-            </View>
 
-            <View style={styles.tapHintRow}>
-              <RotateCw size={15} color={palette.textMuted} strokeWidth={2.4} />
-              <Text style={[styles.tapHint, { color: palette.textMuted }]}>Tap card to flip</Text>
-            </View>
+              <View style={styles.frontCenter}>
+                <Text style={[styles.termTitle, { color: palette.textPrimary }]}>{card.term}</Text>
+                {card.pronunciation ? (
+                  <View style={[styles.ipaPill, { backgroundColor: palette.cobaltSoft }]}>
+                    <Text style={[styles.ipa, { color: palette.cobaltText }]}>{card.pronunciation}</Text>
+                  </View>
+                ) : null}
+                {card.syllable_guide ? (
+                  <Text style={[styles.syllable, { color: palette.textMuted }]}>{card.syllable_guide}</Text>
+                ) : null}
+                <View style={{ marginTop: SPACING.md }}>
+                  <AudioPlayChip
+                    label="Pronounce"
+                    kind="term"
+                    term={card.term}
+                    palette={palette}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.tapHintRow}>
+                <RotateCw size={14} color={palette.textMuted} strokeWidth={2.5} />
+                <Text style={[styles.tapHint, { color: palette.textMuted }]}>Tap card to reveal meaning</Text>
+              </View>
+            </Pressable>
           </Animated.View>
 
           {/* Back Face */}
           <Animated.View
+            pointerEvents={flipped ? 'auto' : 'none'}
             style={[
               styles.face,
               {
                 backgroundColor: palette.surface,
-                borderColor: palette.cobalt,
-                borderBottomColor: palette.cobaltLip,
+                borderColor: palette.border,
+                borderBottomColor: palette.cobalt,
+                borderBottomWidth: 5,
+                padding: 0,
+                overflow: 'hidden',
                 transform: [{ perspective: 1200 }, { rotateY: backRotate }],
               },
             ]}
           >
+            {/* Clean Back Header (tap to flip back) */}
+            <Pressable
+              onPress={toggleFlip}
+              style={[styles.backHeader, { borderBottomColor: palette.border, backgroundColor: palette.surfaceElevated }]}
+            >
+              <View style={{ flex: 1, gap: 4 }}>
+                <View style={styles.backTitleRow}>
+                  <Text numberOfLines={2} style={[styles.backTerm, { color: palette.textPrimary }]}>
+                    {card.term}
+                  </Text>
+                </View>
+                <View style={styles.backMetaRow}>
+                  {card.type ? (
+                    <BadgePill label={card.type.toUpperCase()} bg={palette.amberSoft} fg={palette.amberText} />
+                  ) : null}
+                  {card.pronunciation ? (
+                    <Text style={[styles.backIpa, { color: palette.cobaltText }]}>{card.pronunciation}</Text>
+                  ) : null}
+                  <RegisterBadge text={card.social_register} palette={palette} />
+                </View>
+              </View>
+              <View style={[styles.flipCircle, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <RotateCw size={15} color={palette.textSecondary} strokeWidth={2.5} />
+              </View>
+            </Pressable>
+
+            {/* Scrollable Body — zero clipping, effortless scroll */}
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ gap: SPACING.sm, paddingBottom: 8 }}
+              contentContainerStyle={styles.backScroll}
             >
-              <View style={styles.faceTop}>
-                <Text style={[styles.backTerm, { color: palette.cobaltText }]}>{card.term}</Text>
-                <RegisterBadge text={card.social_register} palette={palette} />
-              </View>
-
-              <View style={[styles.meaningBox, { backgroundColor: palette.cobaltSoft, borderColor: palette.cobalt }]}>
-                <Text style={[styles.miniLabel, { color: palette.cobaltText }]}>MEANING</Text>
+              {/* Spanish Meaning Strip */}
+              <View style={[styles.meaningStrip, { backgroundColor: palette.cobaltSoft, borderLeftColor: palette.cobalt }]}>
+                <Text style={[styles.miniLabel, { color: palette.cobaltText }]}>SPANISH MEANING</Text>
                 <Text style={[styles.meaningText, { color: palette.textPrimary }]}>{card.meaning || '—'}</Text>
               </View>
 
+              {/* English Definition */}
               {card.definition ? (
-                <Text style={[styles.defText, { color: palette.textSecondary }]}>{card.definition}</Text>
+                <Text style={[styles.defText, { color: palette.textSecondary }]}>
+                  {card.definition}
+                </Text>
               ) : null}
 
-              {card.collocations ? (
+              {/* Collocations as clean chips */}
+              {collocationItems.length > 0 ? (
                 <View style={styles.infoBlock}>
                   <Text style={[styles.miniLabel, { color: palette.textMuted }]}>COLLOCATIONS</Text>
-                  <Text style={[styles.infoText, { color: palette.textPrimary }]}>{card.collocations}</Text>
+                  <View style={styles.collocWrap}>
+                    {collocationItems.map((col, ci) => (
+                      <View
+                        key={ci}
+                        style={[
+                          styles.collocChip,
+                          { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                        ]}
+                      >
+                        <Text style={[styles.collocText, { color: palette.textPrimary }]}>{col}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
               ) : null}
 
-              {card.examples.slice(0, 2).map((ex, ei) => (
-                <View
-                  key={ei}
-                  style={[styles.exampleBox, { backgroundColor: palette.surfaceElevated, borderLeftColor: palette.emerald }]}
-                >
-                  <Text style={[styles.exForm, { color: palette.emeraldText }]}>{ex.form}</Text>
-                  <Text style={[styles.exSent, { color: palette.textPrimary }]}>{ex.sentence}</Text>
+              {/* Examples with rich HTML tag parsing & crisp pill tags */}
+              {card.examples.slice(0, 2).length > 0 ? (
+                <View style={styles.infoBlock}>
+                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>EXAMPLES</Text>
+                  <View style={{ gap: SPACING.sm }}>
+                    {card.examples.slice(0, 2).map((ex, ei) => (
+                      <View
+                        key={ei}
+                        style={[
+                          styles.exampleBox,
+                          { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                        ]}
+                      >
+                        {ex.form ? (
+                          <View style={[styles.exBadge, { backgroundColor: palette.emeraldSoft }]}>
+                            <Text style={[styles.exForm, { color: palette.emeraldText }]}>{ex.form}</Text>
+                          </View>
+                        ) : null}
+                        <RichExampleText text={ex.sentence} palette={palette} />
+                      </View>
+                    ))}
+                  </View>
                 </View>
-              ))}
+              ) : null}
 
-              <View style={{ marginTop: 4 }}>
+              <View style={{ paddingTop: 2, alignSelf: 'flex-start' }}>
                 <AudioPlayChip label="Pronounce" kind="term" term={card.term} palette={palette} />
               </View>
             </ScrollView>
           </Animated.View>
-        </Pressable>
+        </View>
       </View>
 
       {/* Bottom 4 FSRS Rating Controls */}
@@ -277,39 +410,34 @@ export function FlashcardsModal() {
             onPress={toggleFlip}
           />
         ) : (
-          <View style={styles.ratingGrid}>
-            <TactileButton
-              title="Again"
-              variant="coral"
-              compact
-              style={styles.rateBtn}
-              palette={palette}
-              onPress={() => void rate(1)}
-            />
-            <TactileButton
-              title="Hard"
-              variant="amber"
-              compact
-              style={styles.rateBtn}
-              palette={palette}
-              onPress={() => void rate(2)}
-            />
-            <TactileButton
-              title="Good"
-              variant="success"
-              compact
-              style={styles.rateBtn}
-              palette={palette}
-              onPress={() => void rate(3)}
-            />
-            <TactileButton
-              title="Easy"
-              variant="sky"
-              compact
-              style={styles.rateBtn}
-              palette={palette}
-              onPress={() => void rate(4)}
-            />
+          <View style={styles.ratingWrap}>
+            <Text style={[styles.ratePrompt, { color: palette.textMuted }]}>
+              How well did you recall this?
+            </Text>
+            <View style={styles.ratingGrid}>
+              {(
+                [
+                  { rating: 1 as const, label: 'Again', sub: '<1d', bg: palette.coral, lip: palette.coralLip },
+                  { rating: 2 as const, label: 'Hard', sub: 'Soon', bg: palette.amber, lip: palette.amberLip },
+                  { rating: 3 as const, label: 'Good', sub: 'Normal', bg: palette.emerald, lip: palette.emeraldLip },
+                  { rating: 4 as const, label: 'Easy', sub: 'Later', bg: palette.sky, lip: palette.skyLip },
+                ]
+              ).map((btn) => (
+                <Pressable
+                  key={btn.rating}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Rate ${btn.label}`}
+                  onPress={() => void rate(btn.rating)}
+                  style={[
+                    styles.ratePill,
+                    { backgroundColor: btn.bg, borderBottomColor: btn.lip },
+                  ]}
+                >
+                  <Text style={styles.rateLabel}>{btn.label}</Text>
+                  <Text style={styles.rateSub}>{btn.sub}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         )}
       </View>
@@ -323,22 +451,39 @@ const styles = StyleSheet.create({
   },
   stage: {
     flex: 1,
-    padding: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
     justifyContent: 'center',
   },
   cardSlot: {
     flex: 1,
-    maxHeight: 480,
+    maxHeight: 620,
     position: 'relative',
+  },
+  deckGhost: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    bottom: -8,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1.5,
+    opacity: 0.55,
   },
   face: {
     position: 'absolute',
-    inset: 0,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     borderRadius: RADIUS.xl,
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderBottomWidth: 5,
-    padding: SPACING.xl,
+    padding: SPACING.lg,
     backfaceVisibility: 'hidden',
+  },
+  frontFill: {
+    flex: 1,
     justifyContent: 'space-between',
   },
   faceTop: {
@@ -351,16 +496,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: SPACING.xl,
-    gap: 8,
+    gap: 12,
   },
   termTitle: {
-    fontSize: 32,
+    fontSize: 36,
     fontWeight: '900',
     textAlign: 'center',
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
+  },
+  ipaPill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
   },
   ipa: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '700',
     fontFamily: MONO_FONT,
   },
@@ -378,64 +528,146 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
   },
-  backTerm: {
-    fontSize: 18,
-    fontWeight: '900',
+  backHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    borderBottomWidth: 1.5,
   },
-  meaningBox: {
-    borderRadius: RADIUS.md,
+  backTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  backTerm: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  backMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  backIpa: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontFamily: MONO_FONT,
+  },
+  flipCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: RADIUS.pill,
     borderWidth: 1.5,
-    padding: SPACING.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backScroll: {
+    padding: SPACING.lg,
+    gap: SPACING.md,
+    paddingBottom: SPACING.xl,
+  },
+  meaningStrip: {
+    borderRadius: RADIUS.md,
+    borderLeftWidth: 4.5,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 4,
+    gap: 3,
   },
   miniLabel: {
     fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    marginBottom: 3,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+    marginBottom: 4,
   },
   meaningText: {
-    fontSize: 17,
+    fontSize: 17.5,
     fontWeight: '800',
-    lineHeight: 23,
+    lineHeight: 23.5,
   },
   defText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 14.5,
+    lineHeight: 21,
     fontWeight: '600',
   },
   infoBlock: {
-    marginTop: 2,
+    gap: 2,
   },
-  infoText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    lineHeight: 19,
+  collocWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  collocChip: {
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  collocText: {
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   exampleBox: {
     borderRadius: RADIUS.md,
-    borderLeftWidth: 3.5,
-    padding: SPACING.sm,
-    gap: 2,
+    borderWidth: 1,
+    padding: SPACING.sm + 4,
+    gap: 6,
+  },
+  exBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   exForm: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
   },
   exSent: {
-    fontSize: 13.5,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 20.5,
     fontStyle: 'italic',
   },
   footer: {
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.sm,
+    paddingTop: SPACING.xs,
+  },
+  ratingWrap: {
+    gap: 7,
+  },
+  ratePrompt: {
+    textAlign: 'center',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   ratingGrid: {
     flexDirection: 'row',
     gap: SPACING.sm,
   },
-  rateBtn: {
+  ratePill: {
     flex: 1,
+    borderRadius: RADIUS.lg,
+    borderBottomWidth: 3.5,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  rateLabel: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  rateSub: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontFamily: MONO_FONT,
   },
   doneContent: {
     padding: SPACING.xl,
