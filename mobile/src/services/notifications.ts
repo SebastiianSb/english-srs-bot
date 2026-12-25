@@ -99,7 +99,10 @@ export function configureNotificationHandler(): void {
   });
 }
 
-export async function syncLocalNotifications(prefs: NotificationPrefs): Promise<boolean> {
+export async function syncLocalNotifications(
+  prefs: NotificationPrefs,
+  promptIfMissing = true,
+): Promise<boolean> {
   if (Platform.OS === 'web') return false;
 
   await Notifications.cancelAllScheduledNotificationsAsync();
@@ -107,7 +110,7 @@ export async function syncLocalNotifications(prefs: NotificationPrefs): Promise<
 
   const perm = await Notifications.getPermissionsAsync();
   let granted = perm.granted;
-  if (!granted) {
+  if (!granted && promptIfMissing) {
     const req = await Notifications.requestPermissionsAsync();
     granted = req.granted;
   }

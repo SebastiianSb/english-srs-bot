@@ -173,6 +173,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setConfig(cfg);
       setThemeModeState(savedTheme);
       setNotificationPrefs(savedNotif);
+      if (savedNotif.enabled) {
+        void syncLocalNotifications(savedNotif, false);
+      }
       if (!cfg.demoMode && cfg.baseUrl && cfg.token) {
         if (cachedSt) setState(cachedSt);
         if (cachedW) setWidget(cachedW);

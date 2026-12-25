@@ -272,6 +272,7 @@ export const DEMO_STATE: DesktopState = {
           { time: '11:15 AM', cmd: '/shadow', label: 'Shadowing & Tongue Twisters', note: 'Azure Phoneme Score' },
           { time: '02:00 PM', cmd: '/listen', label: 'Listening-First Reading', note: 'Audio + Quiz before text' },
           { time: '03:10 PM', cmd: '/review', label: 'Afternoon FSRS Review', note: '4 steps • Retrieval-First' },
+          { time: '06:00 PM', cmd: '/review', label: 'Evening Spaced Review', note: '4 steps • Retrieval-First' },
           { time: '07:40 PM (Fri)', cmd: '/hard', label: 'Hard Terms Check-in', note: 'Multi-select rescue' },
           { time: '08:40 PM (Wed)', cmd: '/bugs', label: 'Hunt Your Own Bug', note: 'Real ES→EN traps' },
         ],

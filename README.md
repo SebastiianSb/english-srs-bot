@@ -71,6 +71,7 @@ flowchart LR
 | **`11:15 AM`** | `/shadow` | 4-Step Shadowing & Tongue Twisters (Azure Phoneme Score) |
 | **`02:00 PM`** | `/listen` | Listening-First Audio + Quiz *(pre-warmed `01:45 PM`)* |
 | **`03:10 PM`** | `/review` | Afternoon FSRS Review (4 steps · Retrieval-First) |
+| **`06:00 PM`** | `/review` | Evening Spaced Review (4 steps · Retrieval-First) |
 | **`07:40 PM`** | `/hard` | *(Fridays)* Weekly Hard Terms Multi-Select Check-in |
 | **`08:40 PM`** | `/bugs` | *(Wednesdays)* Hunt Your Own Bug (real ES➔EN error traps) |
 
