@@ -178,6 +178,7 @@ def _build_schedule_overview() -> dict[str, Any]:
                 {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
                 {"time": "02:00 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
                 {"time": "03:10 PM", "cmd": "/review", "label": "Afternoon FSRS Review", "note": "4 steps • Retrieval-First"},
+                {"time": "06:00 PM", "cmd": "/review", "label": "Evening Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
                 {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays (non-holiday) • Multi-select to reinforce"},
                 {"time": "08:40 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
             ],
@@ -975,6 +976,17 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
         comp_html, _ = _complete_step6_checkpoint_state()
         await asyncio.to_thread(srs.flush_cloud)
         result_note = _html_to_desktop_sections(comp_html)["text"]
+    elif action in ("skip", "next"):
+        if not active:
+            raise ValueError("No active session right now.")
+        skip_res = _advance_skip_step_state(active)
+        await asyncio.to_thread(srs.flush_cloud)
+        if skip_res["outcome"] == "final_choice":
+            result_note = "Step 6 completed — choose whether to continue to Step 7 or finish here."
+        elif skip_res["outcome"] == "advanced":
+            result_note = f"Moved to Step {skip_res['step']} of {skip_res['total_steps']}."
+        else:
+            result_note = _html_to_desktop_sections(skip_res["message"])["text"]
     elif action == "peek_card":
         if not active:
             raise ValueError("No active review session right now.")
@@ -2521,7 +2533,7 @@ async def job_nightly_review(
     session_title: str | None = None,
     silent: bool = False,
 ) -> None:
-    """Lunes a Viernes 08:00 AM / 03:10 PM / 09:15 PM o /review: Repaso espaciado en 4 pasos (2 términos x 2 rondas)."""
+    """Lunes a Viernes 08:00 AM / 03:10 PM / 06:00 PM o /review: Repaso espaciado en 4 pasos (2 términos x 2 rondas)."""
     if not silent and chat_id is None and not from_backlog_pause and is_consolidation_day():
         return
     target_chat = chat_id or TELEGRAM_CHAT_ID
@@ -6014,98 +6026,30 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.edit_message_reply_markup(reply_markup=None)
         except Exception:
             pass
-        if active.get("awaiting_final_choice"):
+        skip_res = _advance_skip_step_state(active)
+        await asyncio.to_thread(srs.flush_cloud)
+        if skip_res["outcome"] == "final_choice":
             await send_long_message(
                 context.bot,
                 query.message.chat_id,
-                _build_final_step_choice_prompt(active.get("target_terms")),
+                skip_res["message"],
                 reply_markup=_get_final_step_choice_keyboard(),
                 disable_notification=True,
             )
-            return
-        cur_step = int(active.get("step", 1) or 1)
-        tot_steps = int(active.get("total_steps", 1) or 1)
-        session_t = str(active.get("session_type", ""))
-        if cur_step < tot_steps:
-            raw_skip_prompt = (
-                ""
-                if session_t == "shadowing_drill"
-                else tutor.build_skip_step_prompt(
-                    active,
-                    recent_grammars=srs.get_recent_grammars(),
-                    term_records=srs.data.get("terms"),
-                    grammar_bank=srs.get_grammar_bank(),
-                )
+        elif skip_res["outcome"] == "advanced":
+            await send_long_message(
+                context.bot,
+                query.message.chat_id,
+                skip_res["message"],
+                reply_markup=get_challenge_keyboard(),
+                disable_notification=True,
             )
-            combined_next, next_audio, next_ref = _extract_next_step_bundle(active, raw_skip_prompt)
-            if not combined_next:
-                combined_next = tutor.build_skip_step_prompt(
-                    active,
-                    recent_grammars=srs.get_recent_grammars(),
-                    term_records=srs.data.get("terms"),
-                    grammar_bank=srs.get_grammar_bank(),
-                )
-            picked_g = getattr(tutor, "_last_picked_grammar", "") if session_t not in ("shadowing_drill", "fluency_sprint", "micro_debate") else ""
-            picked_a = str(getattr(tutor, "_last_picked_archetype", "") or "").strip()
-            if session_t == "morning_new_terms" and cur_step == 6 and tot_steps == 7:
-                srs.stage_pending_final_step(
-                    combined_next,
-                    pending_grammar=picked_g or None,
-                    pending_archetype=picked_a or None,
-                )
-                await send_long_message(
-                    context.bot,
-                    query.message.chat_id,
-                    _build_final_step_choice_prompt(active.get("target_terms")),
-                    reply_markup=_get_final_step_choice_keyboard(),
-                    disable_notification=True,
-                )
-            else:
-                if picked_g:
-                    srs.record_used_grammar(picked_g, save_now=False)
-                srs.advance_challenge_step(
-                    combined_next,
-                    used_grammar=picked_g or None,
-                    used_archetype=picked_a or None,
-                    next_reference_text=next_ref,
-                )
-                await send_long_message(
-                    context.bot,
-                    query.message.chat_id,
-                    combined_next,
-                    reply_markup=get_challenge_keyboard(),
-                    disable_notification=True,
-                )
-                await _send_deferred_audio(context.bot, query.message.chat_id, next_audio)
+            await _send_deferred_audio(context.bot, query.message.chat_id, skip_res.get("next_audio"))
         else:
-            s_label = _DESKTOP_SESSION_TITLES.get(session_t, "PRACTICE SESSION").upper()
-            srs.clear_active_challenge(save_now=False)
-            streak_days = srs.update_daily_streak()
-            comp_html = _build_workout_completed_html(s_label, streak_days, total_steps=tot_steps)
-            srs.append_desktop_chat(
-                role="bot",
-                kind="summary",
-                title=f"Workout Completed — {s_label.title()}",
-                html=comp_html,
-                save_now=False,
-            )
-            srs.record_desktop_feedback(
-                {
-                    "transcription": "",
-                    "feedback_html": "",
-                    "srs_updates": [],
-                    "habit_events": [],
-                    "completed": True,
-                    "completion_html": comp_html,
-                },
-                save_now=False,
-            )
-            srs.save(sync_cloud=False)
-            await asyncio.to_thread(srs.flush_cloud)
             await _send_celebration_html(
                 context.bot,
                 query.message.chat_id,
-                comp_html,
+                skip_res["message"],
                 effect_id=_TG_CELEBRATION_EFFECT_ID,
                 disable_notification=True,
             )
@@ -6237,6 +6181,100 @@ async def _deliver_pending_final_step(bot: Bot, chat_id: int) -> bool:
         disable_notification=True,
     )
     return True
+
+
+def _advance_skip_step_state(active: dict[str, Any]) -> dict[str, Any]:
+    """Avanza/omite al siguiente paso (compartido por Telegram action_skip y API desktop/mobile)."""
+    if active.get("awaiting_final_choice"):
+        return {
+            "outcome": "final_choice",
+            "message": _build_final_step_choice_prompt(active.get("target_terms")),
+        }
+    cur_step = int(active.get("step", 1) or 1)
+    tot_steps = int(active.get("total_steps", 1) or 1)
+    session_t = str(active.get("session_type", ""))
+    if cur_step < tot_steps:
+        raw_skip_prompt = (
+            ""
+            if session_t == "shadowing_drill"
+            else tutor.build_skip_step_prompt(
+                active,
+                recent_grammars=srs.get_recent_grammars(),
+                term_records=srs.data.get("terms"),
+                grammar_bank=srs.get_grammar_bank(),
+            )
+        )
+        combined_next, next_audio, next_ref = _extract_next_step_bundle(active, raw_skip_prompt)
+        if not combined_next:
+            combined_next = tutor.build_skip_step_prompt(
+                active,
+                recent_grammars=srs.get_recent_grammars(),
+                term_records=srs.data.get("terms"),
+                grammar_bank=srs.get_grammar_bank(),
+            )
+        picked_g = (
+            getattr(tutor, "_last_picked_grammar", "")
+            if session_t not in ("shadowing_drill", "fluency_sprint", "micro_debate")
+            else ""
+        )
+        picked_a = str(getattr(tutor, "_last_picked_archetype", "") or "").strip()
+        if session_t == "morning_new_terms" and cur_step == 6 and tot_steps == 7:
+            srs.stage_pending_final_step(
+                combined_next,
+                pending_grammar=picked_g or None,
+                pending_archetype=picked_a or None,
+                save_now=False,
+            )
+            srs.save(sync_cloud=False)
+            return {
+                "outcome": "final_choice",
+                "message": _build_final_step_choice_prompt(active.get("target_terms")),
+            }
+        if picked_g:
+            srs.record_used_grammar(picked_g, save_now=False)
+        srs.advance_challenge_step(
+            combined_next,
+            used_grammar=picked_g or None,
+            used_archetype=picked_a or None,
+            next_reference_text=next_ref,
+            save_now=False,
+        )
+        srs.save(sync_cloud=False)
+        return {
+            "outcome": "advanced",
+            "message": combined_next,
+            "next_audio": next_audio,
+            "step": cur_step + 1,
+            "total_steps": tot_steps,
+        }
+
+    s_label = _DESKTOP_SESSION_TITLES.get(session_t, "PRACTICE SESSION").upper()
+    srs.clear_active_challenge(save_now=False)
+    streak_days = srs.update_daily_streak()
+    comp_html = _build_workout_completed_html(s_label, streak_days, total_steps=tot_steps)
+    srs.append_desktop_chat(
+        role="bot",
+        kind="summary",
+        title=f"Workout Completed — {s_label.title()}",
+        html=comp_html,
+        save_now=False,
+    )
+    srs.record_desktop_feedback(
+        {
+            "transcription": "",
+            "feedback_html": "",
+            "srs_updates": [],
+            "habit_events": [],
+            "completed": True,
+            "completion_html": comp_html,
+        },
+        save_now=False,
+    )
+    srs.save(sync_cloud=False)
+    return {
+        "outcome": "completed",
+        "message": comp_html,
+    }
 
 
 def _complete_step6_checkpoint_state() -> tuple[str, int]:
@@ -7211,14 +7249,14 @@ async def post_init(application: Application) -> None:
         id="friday_hard_terms_checkin",
         replace_existing=True,
     )
-    # PAUSADO en semana (sigue disponible manualmente con /review):
-    # scheduler.add_job(
-    #     job_nightly_review,
-    #     CronTrigger(day_of_week="mon-fri", hour=21, minute=15, timezone=BOGOTA_TZ),
-    #     args=[application],
-    #     id="nightly_review",
-    #     replace_existing=True,
-    # )
+    # EVENING SPACED REVIEW (Lunes a Viernes 06:00 PM — reactivado desde las 09:15 PM; se omite en festivos):
+    scheduler.add_job(
+        job_nightly_review,
+        CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone=BOGOTA_TZ),
+        args=[application],
+        id="nightly_review",
+        replace_existing=True,
+    )
 
     # SÁBADOS, DOMINGOS Y FESTIVOS EN COLOMBIA (Modo Flexible: prioriza /flash y /street)
     scheduler.add_job(

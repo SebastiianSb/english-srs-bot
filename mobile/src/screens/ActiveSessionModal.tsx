@@ -5,6 +5,7 @@ import {
   History,
   Lightbulb,
   Send,
+  SkipForward,
   Sparkles,
   Trophy,
   XCircle,
@@ -321,10 +322,11 @@ export function ActiveSessionModal() {
               </TactileCard>
             )}
 
-            {/* Utility Controls: Hint / Peek Card / Finish */}
+            {/* Utility Controls: Hint / Peek Card / Next / Finish */}
             {!active.awaiting_final_choice ? (
               <View style={styles.helperRow}>
                 <Pressable
+                  disabled={Boolean(busyAction)}
                   onPress={() => {
                     triggerHaptic('light');
                     void runAction({ action: 'hint' });
@@ -337,6 +339,7 @@ export function ActiveSessionModal() {
 
                 {active.has_hidden_card ? (
                   <Pressable
+                    disabled={Boolean(busyAction)}
                     onPress={() => {
                       triggerHaptic('light');
                       void runAction({ action: 'peek_card' });
@@ -348,7 +351,35 @@ export function ActiveSessionModal() {
                   </Pressable>
                 ) : null}
 
+                {active.total_steps > 1 ? (
+                  <Pressable
+                    disabled={Boolean(busyAction)}
+                    onPress={() => {
+                      triggerHaptic('light');
+                      void runAction({ action: 'skip' });
+                    }}
+                    style={[
+                      styles.helperBtn,
+                      {
+                        backgroundColor: palette.emeraldSoft,
+                        borderColor: palette.emerald,
+                        opacity: busyAction === 'action:skip' ? 0.75 : 1,
+                      },
+                    ]}
+                  >
+                    {busyAction === 'action:skip' ? (
+                      <ActivityIndicator size="small" color={palette.emeraldText} />
+                    ) : (
+                      <SkipForward size={15} color={palette.emeraldText} strokeWidth={2.5} />
+                    )}
+                    <Text style={[styles.helperText, { color: palette.emeraldText }]}>
+                      {busyAction === 'action:skip' ? 'Loading...' : 'Next'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
                 <Pressable
+                  disabled={Boolean(busyAction)}
                   onPress={() => {
                     triggerHaptic('light');
                     void runAction({ action: 'finish' });

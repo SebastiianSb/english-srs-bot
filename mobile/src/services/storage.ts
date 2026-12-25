@@ -23,6 +23,7 @@ export interface NotificationPrefs {
   read1020am: boolean;
   listen2pm: boolean;
   review310pm: boolean;
+  review6pm: boolean;
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -33,6 +34,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   read1020am: false,
   listen2pm: false,
   review310pm: true,
+  review6pm: true,
 };
 
 async function setSecure(key: string, value: string): Promise<void> {

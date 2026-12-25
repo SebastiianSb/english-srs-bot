@@ -577,6 +577,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           return state;
         }
+        if (action === 'skip' || action === 'next') {
+          setLastEvalBanner(null);
+          setState((prev) => {
+            if (!prev.active_challenge) return prev;
+            const cur = prev.active_challenge.step;
+            const tot = prev.active_challenge.total_steps;
+            if (cur < tot) {
+              showToast(`Moved to Step ${cur + 1} of ${tot} (Demo).`, 'info');
+              return {
+                ...prev,
+                active_challenge: { ...prev.active_challenge, step: cur + 1 },
+              };
+            }
+            showToast('Session completed (Demo).', 'success');
+            return { ...prev, has_active: false, active_challenge: null };
+          });
+          return state;
+        }
         if (action === 'finish') {
           setState((prev) => ({ ...prev, has_active: false, active_challenge: null }));
           setLastEvalBanner(null);
@@ -601,7 +619,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nextState = await sendDesktopAction(config.baseUrl, config.token, body);
         setState(nextState);
         void saveCachedState(nextState);
-        if (action === 'finish' || action === 'final_finish') {
+        if (action === 'finish' || action === 'final_finish' || action === 'skip' || action === 'next') {
           setLastEvalBanner(null);
         }
         if (nextState.action_note && action !== 'quiz' && action !== 'vquiz' && action !== 'flash_rate') {

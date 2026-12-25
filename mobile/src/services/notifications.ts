@@ -51,6 +51,13 @@ const REMINDER_DEFS: {
     title: 'Afternoon FSRS Review',
     body: 'Lock in today’s terms with active recall.',
   },
+  {
+    key: 'review6pm',
+    bogotaHour: 18,
+    bogotaMinute: 0,
+    title: 'Evening Spaced Review',
+    body: '6:00 PM retrieval-first recall to wrap up your weekday streak.',
+  },
 ];
 
 // America/Bogota is always UTC-5 (no DST). Convert to device local hour/minute.
