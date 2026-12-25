@@ -25,6 +25,7 @@ import { FlashcardsModal } from './src/screens/FlashcardsModal';
 import { ModulesScreen } from './src/screens/ModulesScreen';
 import { ProgressScreen } from './src/screens/ProgressScreen';
 import { ReadScreen } from './src/screens/ReadScreen';
+import { ScheduleEditorModal } from './src/screens/ScheduleEditorModal';
 import {
   ChartViewerModal,
   SessionHistoryModal,
@@ -160,6 +161,7 @@ function AppShell() {
         {modal?.type === 'settings' ? <SettingsModal /> : null}
         {modal?.type === 'chart' ? <ChartViewerModal /> : null}
         {modal?.type === 'history' ? <SessionHistoryModal /> : null}
+        {modal?.type === 'schedule' ? <ScheduleEditorModal item={modal.item} /> : null}
         {modal?.type === 'word' ? <WordDetailModal term={modal.term} /> : null}
       </Modal>
 

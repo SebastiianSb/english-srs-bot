@@ -28,7 +28,7 @@ import {
   saveThemeMode,
 } from '../services/storage';
 import { Palette, ResolvedTheme, ThemeMode, getPalette } from '../theme/colors';
-import { ConnectionConfig, DesktopState, TabId, WidgetPayload } from '../types/api';
+import { ConnectionConfig, DesktopState, ScheduleItem, TabId, WidgetPayload } from '../types/api';
 
 export type ActiveModal =
   | null
@@ -38,6 +38,7 @@ export type ActiveModal =
   | { type: 'settings' }
   | { type: 'chart' }
   | { type: 'history' }
+  | { type: 'schedule'; item?: ScheduleItem }
   | { type: 'word'; term: string }
   | { type: 'grammar'; name: string; formula: string };
 
@@ -202,6 +203,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     return () => sub.remove();
   }, [isDemo, refreshAll]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (notificationPrefs.enabled) {
+      void syncLocalNotifications(notificationPrefs, false, state.schedule_data.entries);
+    }
+  }, [ready, notificationPrefs, state.schedule_data.entries]);
 
   const setThemeMode = useCallback(async (mode: ThemeMode) => {
     setThemeModeState(mode);
@@ -578,6 +586,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }));
             showToast(`Added topic "${val}" (Demo).`, 'success');
           }
+          return state;
+        }
+        if (action === 'schedule_add' || action === 'schedule_update' || action === 'schedule_delete' || action === 'schedule_reset') {
+          showToast('Schedule updated (Demo preview).', 'success');
           return state;
         }
         if (action === 'skip' || action === 'next') {

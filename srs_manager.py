@@ -1112,6 +1112,29 @@ class SRSManager:
         return False, ""
 
     @_synchronized
+    def get_schedule_entries(self) -> list[dict[str, Any]]:
+        raw = self.data.get("schedule_entries")
+        if not isinstance(raw, list):
+            return []
+        return [dict(item) for item in raw if isinstance(item, dict)]
+
+    @_synchronized
+    def set_schedule_entries(
+        self,
+        entries: list[dict[str, Any]],
+        *,
+        save_now: bool = True,
+        sync_cloud: bool = True,
+    ) -> list[dict[str, Any]]:
+        clean = [dict(item) for item in entries if isinstance(item, dict)]
+        self.data["schedule_entries"] = clean
+        feed = self._ensure_desktop_feed()
+        feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
+        return clean
+
+    @_synchronized
     def get_last_reading_topic(self) -> str:
         topic = self.data.get("last_reading_topic")
         return topic if isinstance(topic, str) else ""

@@ -144,8 +144,296 @@ def get_colombian_holiday_name(target_date=None) -> str | None:
     return co_holidays.get(d)
 
 
+_SCHEDULE_MODULES: dict[str, dict[str, Any]] = {
+    "quiz":       {"cmd": "/quiz",       "label": "Contextual Recall Quiz",          "note": "10 MCQs (tap A–D)", "prewarm": True},
+    "mix":        {"cmd": "/mix",        "label": "Adaptive Mix Quiz",               "note": "10 varied MCQs (A–D)", "prewarm": True},
+    "weak":       {"cmd": "/weak",       "label": "Rescue Drill (Weak Terms)",       "note": "5-question leech drill", "prewarm": False},
+    "review":     {"cmd": "/review",     "label": "Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card", "prewarm": False},
+    "check":      {"cmd": "/check",      "label": "Midday Recall Check",             "note": "4 steps • Quick recall", "prewarm": False},
+    "new":        {"cmd": "/new",        "label": "Daily C1 Vocabulary",             "note": "3 terms • 7 steps", "prewarm": True},
+    "street":     {"cmd": "/street",     "label": "Street & Real-Life English",      "note": "3 terms • 7 steps", "prewarm": True},
+    "read":       {"cmd": "/read",       "label": "Context Reading",                 "note": "Article + HVPT Audio + Quiz", "prewarm": True},
+    "listen":     {"cmd": "/listen",     "label": "Listening-First Reading",         "note": "HVPT Audio + Quiz before text", "prewarm": True},
+    "shadow":     {"cmd": "/shadow",     "label": "Shadowing & Tongue Twisters",     "note": "4x • Azure Phoneme Score", "prewarm": False},
+    "rewrite":    {"cmd": "/rewrite",    "label": "Sentence Upgrade",                "note": "3 steps", "prewarm": False},
+    "flash":      {"cmd": "/flash",      "label": "Lightning Flashcards",            "note": "5 quick FSRS cards · 60s", "prewarm": False},
+    "link":       {"cmd": "/link",       "label": "Connected Speech Lab",            "note": "Natural speed linking", "prewarm": False},
+    "write":      {"cmd": "/write",      "label": "Weekly Writing Challenge",        "note": "4 general topics", "prewarm": False},
+    "production": {"cmd": "/production", "label": "Active Recall Production",        "note": "3 steps", "prewarm": False},
+    "hard":       {"cmd": "/hard",       "label": "Hard Terms Check-in",             "note": "Multi-select to reinforce", "prewarm": False},
+    "bugs":       {"cmd": "/bugs",       "label": "Hunt Your Own Bug",               "note": "Fix your real ES➔EN traps", "prewarm": False},
+    "fluent":     {"cmd": "/fluent",     "label": "Fluency Sprint 4-3-2",            "note": "Timed speaking sprint", "prewarm": False},
+    "debate":     {"cmd": "/debate",     "label": "Micro-Debate",                    "note": "Take a stance & argue", "prewarm": False},
+}
+
+_SCHEDULE_DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_SCHEDULE_GROUPS = ("daily", "weekday", "consolidation")
+
+_DEFAULT_SCHEDULE_ENTRIES: list[dict[str, Any]] = [
+    {"id": "sch_quiz_daily",      "module": "quiz",       "group": "daily",         "hour": 7,  "minute": 0,  "days": "mon-sun",         "label": "Contextual Recall Quiz",                "note": "10 MCQs (tap A–D)",                          "enabled": True},
+    {"id": "sch_review_8am",      "module": "review",     "group": "weekday",       "hour": 8,  "minute": 0,  "days": "mon-fri",         "label": "Early Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card",                        "enabled": True},
+    {"id": "sch_new_9am",         "module": "new",        "group": "weekday",       "hour": 9,  "minute": 0,  "days": "mon,wed,fri",     "label": "Daily C1 Vocabulary",                   "note": "3 terms • 7 steps • random category",        "enabled": True},
+    {"id": "sch_street_9am",      "module": "street",     "group": "weekday",       "hour": 9,  "minute": 0,  "days": "tue,thu",         "label": "Street & Real-Life English",            "note": "3 terms • 7 steps • random category",        "enabled": True},
+    {"id": "sch_read_1020am",     "module": "read",       "group": "weekday",       "hour": 10, "minute": 20, "days": "mon-fri",         "label": "Morning Context Reading",               "note": "Article + HVPT Audio + Quiz",                "enabled": True},
+    {"id": "sch_shadow_1115am",   "module": "shadow",     "group": "weekday",       "hour": 11, "minute": 15, "days": "mon-fri",         "label": "Shadowing & Tongue Twisters (4x)",      "note": "Mon–Fri • Azure Phoneme Score",              "enabled": True},
+    {"id": "sch_listen_2pm",      "module": "listen",     "group": "weekday",       "hour": 14, "minute": 0,  "days": "mon-fri",         "label": "Listening-First Reading",               "note": "HVPT Audio + Quiz before text",              "enabled": True},
+    {"id": "sch_review_310pm",    "module": "review",     "group": "weekday",       "hour": 15, "minute": 10, "days": "mon-fri",         "label": "Afternoon FSRS Review",                 "note": "4 steps • Retrieval-First",                  "enabled": True},
+    {"id": "sch_review_6pm",      "module": "review",     "group": "weekday",       "hour": 18, "minute": 0,  "days": "mon-fri",         "label": "Evening Spaced Review (Retrieval-First)","note": "4 steps • Peek Card",                        "enabled": True},
+    {"id": "sch_hard_fri",        "module": "hard",       "group": "weekday",       "hour": 19, "minute": 40, "days": "fri",             "label": "Weekly Hard Terms Check-in",            "note": "Fridays (non-holiday) • Multi-select",       "enabled": True},
+    {"id": "sch_bugs_wed",        "module": "bugs",       "group": "weekday",       "hour": 20, "minute": 40, "days": "wed",             "label": "Hunt Your Own Bug",                     "note": "Wednesdays • Fix your real ES➔EN traps",     "enabled": True},
+    {"id": "sch_rewrite_wknd",    "module": "rewrite",    "group": "consolidation", "hour": 8,  "minute": 30, "days": "mon-sun",         "label": "Morning Sentence Upgrade",              "note": "3 steps",                                    "enabled": True},
+    {"id": "sch_shadow_sat",      "module": "shadow",     "group": "consolidation", "hour": 10, "minute": 15, "days": "sat",             "label": "Weekend Shadowing Drill",               "note": "Saturdays only • Azure Phoneme Score",       "enabled": True},
+    {"id": "sch_flash_wknd",      "module": "flash",      "group": "consolidation", "hour": 11, "minute": 0,  "days": "mon-sun",         "label": "Lightning Flashcards",                  "note": "5 quick FSRS cards · 60s",                   "enabled": True},
+    {"id": "sch_mix_wknd",        "module": "mix",        "group": "consolidation", "hour": 14, "minute": 0,  "days": "mon-sun",         "label": "Afternoon Adaptive Mix Quiz",           "note": "10 varied MCQs (A–D)",                       "enabled": True},
+    {"id": "sch_new_wknd",        "module": "new",        "group": "consolidation", "hour": 16, "minute": 0,  "days": "mon,wed,fri,sun", "label": "Daily C1 Vocabulary",                   "note": "Sun & Mon/Wed/Fri hol. • 3 terms • 7 steps", "enabled": True},
+    {"id": "sch_street_wknd",     "module": "street",     "group": "consolidation", "hour": 16, "minute": 0,  "days": "tue,thu,sat",     "label": "Street & Real-Life English",            "note": "Sat & Tue/Thu hol. • 3 terms • 7 steps",     "enabled": True},
+    {"id": "sch_link_wknd",       "module": "link",       "group": "consolidation", "hour": 17, "minute": 0,  "days": "mon-sun",         "label": "Connected Speech Lab",                  "note": "Natural speed linking",                      "enabled": True},
+    {"id": "sch_write_sun",       "module": "write",      "group": "consolidation", "hour": 19, "minute": 0,  "days": "sun",             "label": "Weekly Writing Challenge",              "note": "Sundays only · 4 general topics",            "enabled": True},
+    {"id": "sch_production_wknd", "module": "production", "group": "consolidation", "hour": 21, "minute": 30, "days": "mon-sun",         "label": "Nightly Active Recall",                 "note": "3 steps",                                    "enabled": True},
+]
+
+
+def _expand_days_expr(expr: str) -> list[str]:
+    clean = str(expr or "").strip().lower().replace(" ", "")
+    if not clean or clean in ("all", "everyday", "*"):
+        return list(_SCHEDULE_DAY_ORDER)
+    if clean in ("weekdays", "weekday"):
+        return ["mon", "tue", "wed", "thu", "fri"]
+    if clean in ("weekends", "weekend"):
+        return ["sat", "sun"]
+    picked: list[str] = []
+    for part in clean.split(","):
+        if not part:
+            continue
+        if "-" in part:
+            bounds = part.split("-", 1)
+            if bounds[0] in _SCHEDULE_DAY_ORDER and bounds[1] in _SCHEDULE_DAY_ORDER:
+                i0 = _SCHEDULE_DAY_ORDER.index(bounds[0])
+                i1 = _SCHEDULE_DAY_ORDER.index(bounds[1])
+                if i0 <= i1:
+                    rng = _SCHEDULE_DAY_ORDER[i0 : i1 + 1]
+                else:
+                    rng = _SCHEDULE_DAY_ORDER[i0:] + _SCHEDULE_DAY_ORDER[: i1 + 1]
+                for d in rng:
+                    if d not in picked:
+                        picked.append(d)
+                continue
+        if part in _SCHEDULE_DAY_ORDER and part not in picked:
+            picked.append(part)
+    return picked
+
+
+def _normalize_days_expr(raw: str, group: str = "daily") -> str:
+    days = _expand_days_expr(raw)
+    if not days:
+        return "mon-fri" if group == "weekday" else "mon-sun"
+    ordered = [d for d in _SCHEDULE_DAY_ORDER if d in days]
+    if ordered == _SCHEDULE_DAY_ORDER:
+        return "mon-sun"
+    if ordered == ["mon", "tue", "wed", "thu", "fri"]:
+        return "mon-fri"
+    if ordered == ["sat", "sun"]:
+        return "sat,sun"
+    return ",".join(ordered)
+
+
+def _format_time_12h(hour: int, minute: int) -> str:
+    h = int(hour) % 24
+    m = int(minute) % 60
+    suffix = "AM" if h < 12 else "PM"
+    h12 = h % 12 or 12
+    return f"{h12:02d}:{m:02d} {suffix}"
+
+
+def _format_days_badge(days_expr: str) -> str:
+    norm = _normalize_days_expr(days_expr)
+    if norm in ("mon-sun", "mon-fri"):
+        return ""
+    return ", ".join(p.capitalize() for p in norm.split(","))
+
+
+def _subtract_minutes_cron(hour: int, minute: int, days_expr: str, delta: int = 15) -> tuple[int, int, str]:
+    total = hour * 60 + minute - delta
+    if total >= 0:
+        return total // 60, total % 60, _normalize_days_expr(days_expr)
+    total += 1440
+    shifted = []
+    for d in _expand_days_expr(days_expr):
+        idx = (_SCHEDULE_DAY_ORDER.index(d) - 1) % 7
+        sd = _SCHEDULE_DAY_ORDER[idx]
+        if sd not in shifted:
+            shifted.append(sd)
+    return total // 60, total % 60, ",".join(d for d in _SCHEDULE_DAY_ORDER if d in shifted) or "mon-sun"
+
+
+def _normalize_schedule_entry(payload: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
+    base = dict(existing or {})
+    module = str(payload.get("module", base.get("module", ""))).strip().lower().lstrip("/")
+    if module not in _SCHEDULE_MODULES:
+        raise ValueError(f"Unsupported module '{module}'. Valid: {', '.join(sorted(_SCHEDULE_MODULES.keys()))}")
+    spec = _SCHEDULE_MODULES[module]
+
+    group = str(payload.get("group", base.get("group", "daily"))).strip().lower()
+    if group not in _SCHEDULE_GROUPS:
+        raise ValueError("Group must be daily, weekday, or consolidation.")
+
+    raw_time = payload.get("time_24h")
+    if isinstance(raw_time, str) and ":" in raw_time:
+        hh_s, mm_s = raw_time.strip().split(":", 1)
+        hour = int(hh_s)
+        minute = int(mm_s)
+    else:
+        hour = int(payload.get("hour", base.get("hour", 9)))
+        minute = int(payload.get("minute", base.get("minute", 0)))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("Time must be between 00:00 and 23:59.")
+
+    raw_days = payload.get("days", base.get("days", "mon-fri" if group == "weekday" else "mon-sun"))
+    days = _normalize_days_expr(str(raw_days), group=group)
+
+    label = str(payload.get("label", base.get("label", spec["label"])) or spec["label"]).strip()[:80]
+    note = str(payload.get("note", base.get("note", spec["note"])) or spec["note"]).strip()[:100]
+    enabled = bool(payload.get("enabled", base.get("enabled", True)))
+    entry_id = str(base.get("id") or payload.get("id") or f"sch_{module}_{uuid4().hex[:6]}").strip()[:32]
+    return {
+        "id": entry_id,
+        "module": module,
+        "group": group,
+        "hour": hour,
+        "minute": minute,
+        "days": days,
+        "label": label or spec["label"],
+        "note": note or spec["note"],
+        "enabled": enabled,
+    }
+
+
+def _get_effective_schedule_entries() -> list[dict[str, Any]]:
+    stored = srs.get_schedule_entries()
+    if stored:
+        out: list[dict[str, Any]] = []
+        for item in stored:
+            try:
+                out.append(_normalize_schedule_entry(item, existing=item))
+            except Exception:
+                continue
+        if out:
+            return out
+    return [dict(item) for item in _DEFAULT_SCHEDULE_ENTRIES]
+
+
+def _entry_display_time(entry: dict[str, Any]) -> str:
+    t12 = _format_time_12h(int(entry["hour"]), int(entry["minute"]))
+    day_badge = _format_days_badge(str(entry.get("days", "mon-sun")))
+    return f"{t12} ({day_badge})" if day_badge else t12
+
+
+async def _run_scheduled_entry(app: Application | None, entry_id: str) -> None:
+    entry = next((e for e in _get_effective_schedule_entries() if e["id"] == entry_id), None)
+    if not entry or not entry.get("enabled", True):
+        return
+    module = entry["module"]
+    group = entry["group"]
+    sched_mode = None if group == "daily" else group
+    if module in ("quiz", "mix", "weak"):
+        await job_vocab_quiz(app, schedule_mode=sched_mode, quiz_mode=module)
+    elif module == "review":
+        await job_nightly_review(app, schedule_mode=group)
+    elif module == "check":
+        if _should_run_scheduled_job(sched_mode, None, False):
+            await job_intraday_check(app)
+    elif module == "new":
+        await job_morning_new_terms(app, mode="standard", schedule_mode=sched_mode)
+    elif module == "street":
+        await job_morning_new_terms(app, mode="street", schedule_mode=sched_mode)
+    elif module == "read":
+        await job_daily_reading(app, listening_first=False, schedule_mode=sched_mode)
+    elif module == "listen":
+        await job_daily_reading(app, listening_first=True, schedule_mode=sched_mode)
+    elif module == "shadow":
+        await job_shadowing_drill(app, schedule_mode=sched_mode)
+    elif module == "rewrite":
+        await job_weekend_rewrite(app, schedule_mode=group)
+    elif module == "flash":
+        await job_flash_review(app, schedule_mode=sched_mode, limit=5)
+    elif module == "link":
+        await job_connected_speech_drill(app, schedule_mode=sched_mode)
+    elif module == "write":
+        if _should_run_scheduled_job(sched_mode, None, False):
+            await job_weekly_writing(app)
+    elif module == "production":
+        await job_weekend_production(app, schedule_mode=group)
+    elif module == "hard":
+        await job_friday_hard_terms_checkin(app, schedule_mode=sched_mode)
+    elif module == "bugs":
+        await job_bug_hunt(app, schedule_mode=sched_mode)
+    elif module == "fluent":
+        await job_fluency_sprint(app, schedule_mode=sched_mode)
+    elif module == "debate":
+        await job_micro_debate(app, schedule_mode=sched_mode)
+
+
+async def _run_prewarm_entry(app: Application | None, entry_id: str) -> None:
+    entry = next((e for e in _get_effective_schedule_entries() if e["id"] == entry_id), None)
+    if not entry or not entry.get("enabled", True):
+        return
+    module = entry["module"]
+    sched_mode = None if entry["group"] == "daily" else entry["group"]
+    if module in ("quiz", "mix"):
+        await job_prewarm_vocab_quiz(app, schedule_mode=sched_mode, quiz_mode=module)
+    elif module == "new":
+        await job_prewarm_new_terms(app, mode="standard", schedule_mode=sched_mode)
+    elif module == "street":
+        await job_prewarm_new_terms(app, mode="street", schedule_mode=sched_mode)
+    elif module == "read":
+        await job_prewarm_reading(app, listening_first=False, schedule_mode=sched_mode)
+    elif module == "listen":
+        await job_prewarm_reading(app, listening_first=True, schedule_mode=sched_mode)
+
+
+def _sync_dynamic_scheduler(application: Application | None) -> int:
+    """Reconstruye todos los jobs dinámicos de APScheduler a partir de srs.data['schedule_entries']."""
+    if application is None:
+        return 0
+    for job in list(scheduler.get_jobs()):
+        if job.id.startswith("dyn_sched:") or job.id.startswith("dyn_prewarm:"):
+            try:
+                scheduler.remove_job(job.id)
+            except Exception:
+                pass
+
+    entries = _get_effective_schedule_entries()
+    registered = 0
+    for entry in entries:
+        if not entry.get("enabled", True):
+            continue
+        eid = entry["id"]
+        hour = int(entry["hour"])
+        minute = int(entry["minute"])
+        days = _normalize_days_expr(entry["days"], group=entry["group"])
+        scheduler.add_job(
+            _run_scheduled_entry,
+            CronTrigger(day_of_week=days, hour=hour, minute=minute, timezone=BOGOTA_TZ),
+            args=[application, eid],
+            id=f"dyn_sched:{eid}",
+            replace_existing=True,
+        )
+        registered += 1
+        if _SCHEDULE_MODULES.get(entry["module"], {}).get("prewarm"):
+            ph, pm, pdays = _subtract_minutes_cron(hour, minute, days, delta=15)
+            scheduler.add_job(
+                _run_prewarm_entry,
+                CronTrigger(day_of_week=pdays, hour=ph, minute=pm, timezone=BOGOTA_TZ),
+                args=[application, eid],
+                id=f"dyn_prewarm:{eid}",
+                replace_existing=True,
+            )
+    logger.info("Dynamic scheduler synced: %d active schedule entries.", registered)
+    return registered
+
+
 def _build_schedule_overview() -> dict[str, Any]:
-    """Fuente única de verdad (solo lectura) con todos los horarios diarios, hábiles y festivos."""
+    """Fuente única de verdad (editable y sincronizada) con todos los horarios diarios, hábiles y festivos."""
     now_dt = datetime.now(BOGOTA_TZ)
     now_str = now_dt.strftime("%Y-%m-%d %H:%M %Z")
     holiday_name = get_colombian_holiday_name(now_dt.date())
@@ -156,54 +444,63 @@ def _build_schedule_overview() -> dict[str, Any]:
         else ("WEEKEND MODE" if consolidation else "WEEKDAY MODE")
     )
 
+    entries = sorted(
+        _get_effective_schedule_entries(),
+        key=lambda e: (int(e["hour"]), int(e["minute"]), str(e["module"])),
+    )
+
+    def _to_item(e: dict[str, Any]) -> dict[str, Any]:
+        spec = _SCHEDULE_MODULES.get(e["module"], {"cmd": f"/{e['module']}"})
+        days_lbl = _format_days_badge(e["days"])
+        note_parts = []
+        if not e.get("enabled", True):
+            note_parts.append("PAUSED")
+        if days_lbl:
+            note_parts.append(days_lbl)
+        if e.get("note"):
+            note_parts.append(str(e["note"]))
+        return {
+            "id": e["id"],
+            "module": e["module"],
+            "group": e["group"],
+            "hour": int(e["hour"]),
+            "minute": int(e["minute"]),
+            "days": e["days"],
+            "enabled": bool(e.get("enabled", True)),
+            "time": _entry_display_time(e),
+            "cmd": spec["cmd"],
+            "label": e["label"],
+            "note": " • ".join(note_parts),
+            "raw_note": str(e.get("note") or ""),
+        }
+
     groups = [
         {
             "id": "daily",
             "title": "DAILY (Mon–Sun)",
             "subtitle": "Runs every single day including holidays",
             "active_today": True,
-            "items": [
-                {"time": "07:00 AM", "cmd": "/quiz", "label": "Contextual Recall Quiz", "note": "10 MCQs (tap A–D)"},
-            ],
+            "items": [_to_item(e) for e in entries if e["group"] == "daily"],
         },
         {
             "id": "weekday",
             "title": "WEEKDAYS (Mon–Fri)",
             "subtitle": "Auto-skips Colombian public holidays",
             "active_today": not consolidation,
-            "items": [
-                {"time": "08:00 AM", "cmd": "/review", "label": "Early Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
-                {"time": "09:00 AM", "cmd": "/new · /street", "label": "Daily C1 (Mon/Wed/Fri) · Street (Tue/Thu)", "note": "3 terms • 7 steps • random category"},
-                {"time": "10:20 AM", "cmd": "/read", "label": "Morning Context Reading", "note": "Article + HVPT Audio + Quiz"},
-                {"time": "11:15 AM", "cmd": "/shadow", "label": "Shadowing & Tongue Twisters (4x)", "note": "Mon–Fri • Azure Phoneme Score"},
-                {"time": "02:00 PM", "cmd": "/listen", "label": "Listening-First Reading", "note": "HVPT Audio + Quiz before text"},
-                {"time": "03:10 PM", "cmd": "/review", "label": "Afternoon FSRS Review", "note": "4 steps • Retrieval-First"},
-                {"time": "06:00 PM", "cmd": "/review", "label": "Evening Spaced Review (Retrieval-First)", "note": "4 steps • Peek Card"},
-                {"time": "07:40 PM (Fri)", "cmd": "/hard", "label": "Weekly Hard Terms Check-in", "note": "Fridays (non-holiday) • Multi-select to reinforce"},
-                {"time": "08:40 PM (Wed)", "cmd": "/bugs", "label": "Hunt Your Own Bug", "note": "Wednesdays • Fix your real ES➔EN traps"},
-            ],
+            "items": [_to_item(e) for e in entries if e["group"] == "weekday"],
         },
         {
             "id": "consolidation",
             "title": "WEEKENDS & HOLIDAYS",
             "subtitle": "Saturdays, Sundays & Colombian Holidays (Flexible Mode)",
             "active_today": consolidation,
-            "items": [
-                {"time": "08:30 AM", "cmd": "/rewrite", "label": "Morning Sentence Upgrade", "note": "3 steps"},
-                {"time": "10:15 AM (Sat)", "cmd": "/shadow", "label": "Weekend Shadowing Drill", "note": "Saturdays only • Azure Phoneme Score"},
-                {"time": "11:00 AM", "cmd": "/flash", "label": "Lightning Flashcards", "note": "5 quick FSRS cards · 60s"},
-                {"time": "02:00 PM", "cmd": "/mix", "label": "Afternoon Adaptive Mix Quiz", "note": "10 varied MCQs (A–D)"},
-                {"time": "04:00 PM", "cmd": "/street · /new", "label": "Daily C1 (Sun & Mon/Wed/Fri hol.) · Street (Sat & Tue/Thu hol.)", "note": "3 terms • 7 steps • random category"},
-                {"time": "05:00 PM", "cmd": "/link", "label": "Connected Speech Lab", "note": "Natural speed linking"},
-                {"time": "07:00 PM (Sun)", "cmd": "/write", "label": "Weekly Writing Challenge", "note": "Sundays only · 4 general topics"},
-                {"time": "09:30 PM", "cmd": "/production", "label": "Nightly Active Recall", "note": "3 steps"},
-            ],
+            "items": [_to_item(e) for e in entries if e["group"] == "consolidation"],
         },
     ]
 
     plain_lines = [f"TIME: {now_str} ({day_mode})"]
     html_lines = [
-        "📅 <b>BOT SCHEDULE (READ-ONLY)</b>",
+        "📅 <b>BOT SCHEDULE (EDITABLE)</b>",
         f"<b>TIME:</b> <code>{html.escape(now_str)}</code>",
         f"<b>TODAY'S MODE:</b> <code>{html.escape(day_mode)}</code>",
     ]
@@ -213,22 +510,81 @@ def _build_schedule_overview() -> dict[str, Any]:
         plain_lines.append(f"\n{grp['title']}{active_tag} ({grp['subtitle']}):")
         html_lines.append(f"\n<b>{html.escape(grp['title'])}</b>{active_html}")
         html_lines.append(f"<i>{html.escape(grp['subtitle'])}</i>")
+        if not grp["items"]:
+            plain_lines.append("• (No slots scheduled)")
+            html_lines.append("<i>• No slots scheduled</i>")
         for it in grp["items"]:
-            plain_lines.append(f"• {it['time']}  {it['label']} ({it['cmd']} — {it['note']})")
+            paused_tag = " [PAUSED]" if not it["enabled"] else ""
+            plain_lines.append(f"• {it['time']}  {it['label']}{paused_tag} ({it['cmd']} — {it['note']})")
             html_lines.append(
-                f"• <code>{html.escape(it['time'])}</code> — <b>{html.escape(it['label'])}</b> "
+                f"• <code>{html.escape(it['time'])}</code> — "
+                f"{'<s>' if not it['enabled'] else ''}<b>{html.escape(it['label'])}</b>{'</s>' if not it['enabled'] else ''} "
                 f"(<code>{html.escape(it['cmd'])}</code> · <i>{html.escape(it['note'])}</i>)"
             )
+    html_lines.append(
+        "\n<i>Commands:</i> <code>/schedule add review 19:30 weekday</code> · "
+        "<code>/schedule move &lt;id&gt; 19:00</code> · <code>/schedule del &lt;id&gt;</code> · <code>/schedule reset</code>"
+    )
 
     return {
         "time": now_str,
         "day_mode": day_mode,
         "holiday_name": holiday_name or "",
         "is_consolidation": consolidation,
+        "editable": True,
         "groups": groups,
+        "entries": entries,
+        "modules": [
+            {"id": mid, "cmd": mspec["cmd"], "label": mspec["label"], "note": mspec["note"]}
+            for mid, mspec in _SCHEDULE_MODULES.items()
+        ],
         "plain_text": "\n".join(plain_lines),
         "html_text": "\n".join(html_lines),
     }
+
+
+def _build_telegram_schedule_keyboard(selected_id: str | None = None) -> InlineKeyboardMarkup:
+    entries = sorted(
+        _get_effective_schedule_entries(),
+        key=lambda e: (int(e["hour"]), int(e["minute"]), str(e["module"])),
+    )
+    if selected_id:
+        ent = next((e for e in entries if e["id"] == selected_id), None)
+        if ent:
+            t_lbl = _format_time_12h(int(ent["hour"]), int(ent["minute"]))
+            toggle_lbl = "⏸ Pause" if ent.get("enabled", True) else "▶️ Enable"
+            next_grp = {"daily": "weekday", "weekday": "consolidation", "consolidation": "daily"}[ent["group"]]
+            grp_lbl = {"daily": "Daily", "weekday": "Weekday", "consolidation": "Weekend"}[next_grp]
+            return InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(f"⏪ -30m ({t_lbl})", callback_data=f"sched:shift:-30:{selected_id}"),
+                    InlineKeyboardButton("⏩ +30m", callback_data=f"sched:shift:30:{selected_id}"),
+                ],
+                [
+                    InlineKeyboardButton(toggle_lbl, callback_data=f"sched:toggle:{selected_id}"),
+                    InlineKeyboardButton(f"📁 → {grp_lbl}", callback_data=f"sched:group:{next_grp}:{selected_id}"),
+                ],
+                [
+                    InlineKeyboardButton("🗑 Delete", callback_data=f"sched:del:{selected_id}"),
+                    InlineKeyboardButton("⬅️ Back", callback_data="sched:list"),
+                ],
+            ])
+    rows: list[list[InlineKeyboardButton]] = []
+    pair: list[InlineKeyboardButton] = []
+    for e in entries:
+        dot = "🟢" if e.get("enabled", True) else "⏸"
+        btn_txt = f"{dot} {int(e['hour']):02d}:{int(e['minute']):02d} /{e['module']}"
+        pair.append(InlineKeyboardButton(btn_txt, callback_data=f"sched:pick:{e['id']}"))
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+    rows.append([
+        InlineKeyboardButton("➕ Add Help", callback_data="sched:addhelp"),
+        InlineKeyboardButton("♻️ Reset Defaults", callback_data="sched:reset"),
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 def is_consolidation_day(target_date=None) -> bool:
@@ -1126,7 +1482,49 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
         srs.load()
         result_note = "Bot status and schedule refreshed."
     elif action == "schedule":
-        result_note = "Schedule loaded (read-only)."
+        result_note = "Schedule loaded."
+    elif action == "schedule_add":
+        entries = _get_effective_schedule_entries()
+        new_entry = _normalize_schedule_entry(body)
+        entries.append(new_entry)
+        srs.set_schedule_entries(entries, save_now=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        _sync_dynamic_scheduler(BOT_APP)
+        result_note = f"Added {_entry_display_time(new_entry)} · /{new_entry['module']} ({new_entry['group']})."
+    elif action == "schedule_update":
+        target_id = str(body.get("id", "")).strip()
+        if not target_id:
+            raise ValueError("Missing schedule entry id.")
+        entries = _get_effective_schedule_entries()
+        idx = next((i for i, e in enumerate(entries) if e["id"] == target_id), None)
+        if idx is None:
+            raise ValueError(f"Schedule entry '{target_id}' not found.")
+        updated = _normalize_schedule_entry(body, existing=entries[idx])
+        entries[idx] = updated
+        srs.set_schedule_entries(entries, save_now=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        _sync_dynamic_scheduler(BOT_APP)
+        result_note = f"Updated {_entry_display_time(updated)} · /{updated['module']} ({updated['group']})."
+    elif action == "schedule_delete":
+        target_id = str(body.get("id", "")).strip()
+        entries = _get_effective_schedule_entries()
+        next_entries = [e for e in entries if e["id"] != target_id]
+        if len(next_entries) == len(entries):
+            raise ValueError(f"Schedule entry '{target_id}' not found.")
+        srs.set_schedule_entries(next_entries, save_now=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        _sync_dynamic_scheduler(BOT_APP)
+        result_note = "Schedule slot deleted."
+    elif action == "schedule_reset":
+        defaults = [dict(item) for item in _DEFAULT_SCHEDULE_ENTRIES]
+        srs.set_schedule_entries(defaults, save_now=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        _sync_dynamic_scheduler(BOT_APP)
+        result_note = "Schedule reset to defaults."
     elif action == "clear_chat":
         srs.clear_desktop_chat(save_now=True)
         result_note = "Chat history cleared."
@@ -2532,10 +2930,14 @@ async def job_nightly_review(
     from_backlog_pause: bool = False,
     session_title: str | None = None,
     silent: bool = False,
+    schedule_mode: str = "weekday",
 ) -> None:
     """Lunes a Viernes 08:00 AM / 03:10 PM / 06:00 PM o /review: Repaso espaciado en 4 pasos (2 términos x 2 rondas)."""
-    if not silent and chat_id is None and not from_backlog_pause and is_consolidation_day():
-        return
+    if not silent and chat_id is None and not from_backlog_pause:
+        if schedule_mode == "weekday" and is_consolidation_day():
+            return
+        if schedule_mode == "consolidation" and not is_consolidation_day():
+            return
     target_chat = chat_id or TELEGRAM_CHAT_ID
     if await _guard_active_session_for_auto_job(
         app,
@@ -2623,9 +3025,17 @@ async def job_nightly_review(
         )
 
 
-async def job_weekend_rewrite(app: Application | None, chat_id: str | int | None = None, silent: bool = False) -> None:
-    if not silent and chat_id is None and not is_consolidation_day():
-        return
+async def job_weekend_rewrite(
+    app: Application | None,
+    chat_id: str | int | None = None,
+    silent: bool = False,
+    schedule_mode: str = "consolidation",
+) -> None:
+    if not silent and chat_id is None:
+        if schedule_mode == "consolidation" and not is_consolidation_day():
+            return
+        if schedule_mode == "weekday" and is_consolidation_day():
+            return
     target_chat = chat_id or TELEGRAM_CHAT_ID
     if await _guard_active_session_for_auto_job(
         app,
@@ -2692,9 +3102,17 @@ async def job_weekend_rewrite(app: Application | None, chat_id: str | int | None
         )
 
 
-async def job_weekend_production(app: Application | None, chat_id: str | int | None = None, silent: bool = False) -> None:
-    if not silent and chat_id is None and not is_consolidation_day():
-        return
+async def job_weekend_production(
+    app: Application | None,
+    chat_id: str | int | None = None,
+    silent: bool = False,
+    schedule_mode: str = "consolidation",
+) -> None:
+    if not silent and chat_id is None:
+        if schedule_mode == "consolidation" and not is_consolidation_day():
+            return
+        if schedule_mode == "weekday" and is_consolidation_day():
+            return
     target_chat = chat_id or TELEGRAM_CHAT_ID
     if await _guard_active_session_for_auto_job(
         app,
@@ -4518,12 +4936,70 @@ async def cmd_chart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Módulo de solo lectura con todos los horarios automáticos (Bogotá UTC-5)."""
+    """Gestor interactivo de horarios (add / move / toggle / del / reset) sincronizado con todas las plataformas."""
     if not update.message:
         return
     _clear_awaiting_input_flags(context)
+    args = list(context.args or [])
+    if args:
+        sub = args[0].strip().lower()
+        try:
+            if sub == "modules":
+                lines = ["🧩 <b>SCHEDULABLE MODULES</b>"]
+                for mid, spec in _SCHEDULE_MODULES.items():
+                    lines.append(f"• <code>{mid}</code> ({spec['cmd']}) — {html.escape(spec['label'])}")
+                await send_long_message(context.bot, update.effective_chat.id, "\n".join(lines), disable_notification=True)
+                return
+            if sub == "add" and len(args) >= 3:
+                module = args[1].strip().lower()
+                time_24h = args[2].strip()
+                group = args[3].strip().lower() if len(args) >= 4 else "weekday"
+                days = args[4].strip().lower() if len(args) >= 5 else ("mon-fri" if group == "weekday" else "mon-sun")
+                label = " ".join(args[5:]).strip() if len(args) >= 6 else ""
+                body: dict[str, Any] = {"action": "schedule_add", "module": module, "time_24h": time_24h, "group": group, "days": days}
+                if label:
+                    body["label"] = label
+                res = await _dispatch_desktop_action(body)
+                await update.message.reply_text(f"✅ {res['action_note']}", disable_notification=True)
+            elif sub == "move" and len(args) >= 3:
+                res = await _dispatch_desktop_action({"action": "schedule_update", "id": args[1].strip(), "time_24h": args[2].strip()})
+                await update.message.reply_text(f"✅ {res['action_note']}", disable_notification=True)
+            elif sub == "toggle" and len(args) >= 2:
+                entries = _get_effective_schedule_entries()
+                ent = next((e for e in entries if e["id"] == args[1].strip()), None)
+                if not ent:
+                    raise ValueError("Slot ID not found.")
+                res = await _dispatch_desktop_action({"action": "schedule_update", "id": ent["id"], "enabled": not ent.get("enabled", True)})
+                await update.message.reply_text(f"✅ {res['action_note']}", disable_notification=True)
+            elif sub in ("del", "delete", "rm") and len(args) >= 2:
+                res = await _dispatch_desktop_action({"action": "schedule_delete", "id": args[1].strip()})
+                await update.message.reply_text(f"🗑 {res['action_note']}", disable_notification=True)
+            elif sub == "reset":
+                res = await _dispatch_desktop_action({"action": "schedule_reset"})
+                await update.message.reply_text(f"♻️ {res['action_note']}", disable_notification=True)
+            else:
+                await update.message.reply_text(
+                    "Usage:\n"
+                    "/schedule add <module> <HH:MM> [daily|weekday|consolidation] [days] [label]\n"
+                    "/schedule move <id> <HH:MM>\n"
+                    "/schedule toggle <id>\n"
+                    "/schedule del <id>\n"
+                    "/schedule reset\n"
+                    "/schedule modules",
+                    disable_notification=True,
+                )
+                return
+        except Exception as exc:
+            await update.message.reply_text(f"⚠️ {exc}", disable_notification=True)
+            return
     sched = _build_schedule_overview()
-    await send_long_message(context.bot, update.effective_chat.id, sched["html_text"], disable_notification=True)
+    await send_long_message(
+        context.bot,
+        update.effective_chat.id,
+        sched["html_text"],
+        reply_markup=_build_telegram_schedule_keyboard(),
+        disable_notification=True,
+    )
 
 
 async def cmd_new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -5070,6 +5546,113 @@ async def handle_button_click(update: Update, context: ContextTypes.DEFAULT_TYPE
     """Maneja botones de sesión ([💡 Hint], [🔊 Pronounce], [🏁 Finish]), reintentos, quiz lector (rquiz:...) y transcript (rshow:...)."""
     query = update.callback_query
     if not query or not query.data or not query.message:
+        return
+
+    if query.data.startswith("sched:"):
+        parts = query.data.split(":")
+        sub = parts[1] if len(parts) > 1 else "list"
+        try:
+            if sub == "list":
+                await query.answer()
+                sched = _build_schedule_overview()
+                await query.edit_message_text(
+                    sched["html_text"][:4000],
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(),
+                )
+            elif sub == "pick" and len(parts) >= 3:
+                eid = parts[2]
+                ent = next((e for e in _get_effective_schedule_entries() if e["id"] == eid), None)
+                await query.answer()
+                if ent:
+                    status_txt = "ACTIVE" if ent.get("enabled", True) else "PAUSED"
+                    await query.edit_message_text(
+                        f"⚙️ <b>EDIT SLOT</b>\n"
+                        f"<b>{html.escape(ent['label'])}</b> (<code>/{html.escape(ent['module'])}</code>)\n"
+                        f"<b>ID:</b> <code>{html.escape(eid)}</code>\n"
+                        f"<b>Time:</b> <code>{_entry_display_time(ent)}</code> · <b>Group:</b> <code>{ent['group']}</code> · <b>Status:</b> <code>{status_txt}</code>\n\n"
+                        f"<i>Tip: for exact time use</i> <code>/schedule move {html.escape(eid)} 19:30</code>",
+                        parse_mode="HTML",
+                        reply_markup=_build_telegram_schedule_keyboard(selected_id=eid),
+                    )
+            elif sub == "shift" and len(parts) >= 4:
+                delta = int(parts[2])
+                eid = parts[3]
+                ent = next((e for e in _get_effective_schedule_entries() if e["id"] == eid), None)
+                if not ent:
+                    await query.answer("Slot not found.", show_alert=False)
+                    return
+                total = (int(ent["hour"]) * 60 + int(ent["minute"]) + delta) % 1440
+                await _dispatch_desktop_action({"action": "schedule_update", "id": eid, "hour": total // 60, "minute": total % 60})
+                ent_after = next((e for e in _get_effective_schedule_entries() if e["id"] == eid), ent)
+                await query.answer(f"Moved to {_format_time_12h(ent_after['hour'], ent_after['minute'])}")
+                status_txt = "ACTIVE" if ent_after.get("enabled", True) else "PAUSED"
+                await query.edit_message_text(
+                    f"⚙️ <b>EDIT SLOT</b>\n"
+                    f"<b>{html.escape(ent_after['label'])}</b> (<code>/{html.escape(ent_after['module'])}</code>)\n"
+                    f"<b>ID:</b> <code>{html.escape(eid)}</code>\n"
+                    f"<b>Time:</b> <code>{_entry_display_time(ent_after)}</code> · <b>Group:</b> <code>{ent_after['group']}</code> · <b>Status:</b> <code>{status_txt}</code>",
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(selected_id=eid),
+                )
+            elif sub == "toggle" and len(parts) >= 3:
+                eid = parts[2]
+                ent = next((e for e in _get_effective_schedule_entries() if e["id"] == eid), None)
+                if not ent:
+                    await query.answer("Slot not found.", show_alert=False)
+                    return
+                new_en = not ent.get("enabled", True)
+                await _dispatch_desktop_action({"action": "schedule_update", "id": eid, "enabled": new_en})
+                await query.answer("Enabled!" if new_en else "Paused!")
+                sched = _build_schedule_overview()
+                await query.edit_message_text(
+                    sched["html_text"][:4000],
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(),
+                )
+            elif sub == "group" and len(parts) >= 4:
+                new_grp = parts[2]
+                eid = parts[3]
+                await _dispatch_desktop_action({"action": "schedule_update", "id": eid, "group": new_grp})
+                await query.answer(f"Moved to {new_grp}!")
+                sched = _build_schedule_overview()
+                await query.edit_message_text(
+                    sched["html_text"][:4000],
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(),
+                )
+            elif sub == "del" and len(parts) >= 3:
+                eid = parts[2]
+                await _dispatch_desktop_action({"action": "schedule_delete", "id": eid})
+                await query.answer("Deleted!")
+                sched = _build_schedule_overview()
+                await query.edit_message_text(
+                    sched["html_text"][:4000],
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(),
+                )
+            elif sub == "reset":
+                await _dispatch_desktop_action({"action": "schedule_reset"})
+                await query.answer("Reset to defaults!")
+                sched = _build_schedule_overview()
+                await query.edit_message_text(
+                    sched["html_text"][:4000],
+                    parse_mode="HTML",
+                    reply_markup=_build_telegram_schedule_keyboard(),
+                )
+            elif sub == "addhelp":
+                await query.answer()
+                await query.message.reply_text(
+                    "➕ <b>Add a new schedule slot:</b>\n"
+                    "<code>/schedule add review 19:30 weekday</code>\n"
+                    "<code>/schedule add shadow 17:00 daily mon-sun</code>\n"
+                    "<code>/schedule add flash 20:00 consolidation sat,sun Quick Review</code>\n\n"
+                    "See all module keys: <code>/schedule modules</code>",
+                    parse_mode="HTML",
+                    disable_notification=True,
+                )
+        except Exception as exc:
+            await query.answer(f"Error: {str(exc)[:140]}", show_alert=True)
         return
 
     if query.data == "dismiss_nudge":
@@ -7168,333 +7751,12 @@ async def post_init(application: Application) -> None:
             BotCommand("quiz", "10-question daily contextual recall quiz (A-D)"),
             BotCommand("mix", "10-question adaptive mix (Context, Preps, Traps, C1)"),
             BotCommand("production", "Active recall practice (3 steps)"),
-            BotCommand("schedule", "View all automated schedules (read-only)"),
+            BotCommand("schedule", "View & edit automated schedules"),
             BotCommand("start", "Show bot status & schedule"),
         ]
     )
 
-    # DIARIO (Lunes a Domingo 07:00 AM) — Contextual Recall Quiz A-D (10 preguntas)
-    scheduler.add_job(
-        job_vocab_quiz,
-        CronTrigger(day_of_week="mon-sun", hour=7, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"quiz_mode": "quiz"},
-        args=[application],
-        id="daily_contextual_quiz",
-        replace_existing=True,
-    )
-    # DE LUNES A VIERNES (se omiten en festivos de Colombia) — Repaso temprano 08:00 AM
-    scheduler.add_job(
-        job_nightly_review,
-        CronTrigger(day_of_week="mon-fri", hour=8, minute=0, timezone=BOGOTA_TZ),
-        args=[application],
-        id="early_morning_review",
-        replace_existing=True,
-    )
-    # Alternancia semanal 09:00 AM (días hábiles): Lun/Mié/Vie -> /new | Mar/Jue -> /street
-    scheduler.add_job(
-        job_morning_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri", hour=9, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"mode": "standard", "schedule_mode": "weekday"},
-        args=[application],
-        id="morning_new_terms",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_morning_new_terms,
-        CronTrigger(day_of_week="tue,thu", hour=9, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"mode": "street", "schedule_mode": "weekday"},
-        args=[application],
-        id="morning_street_terms",
-        replace_existing=True,
-    )
-    # PAUSADO para reducir sobrecarga y evitar pisar /new (sigue disponible manualmente con /check):
-    # scheduler.add_job(
-    #     job_intraday_check,
-    #     CronTrigger(day_of_week="mon-fri", hour=12, minute=5, timezone=BOGOTA_TZ),
-    #     args=[application],
-    #     id="intraday_check",
-    #     replace_existing=True,
-    # )
-    scheduler.add_job(
-        job_nightly_review,
-        CronTrigger(day_of_week="mon-fri", hour=15, minute=10, timezone=BOGOTA_TZ),
-        args=[application],
-        id="afternoon_practice",
-        replace_existing=True,
-    )
-    # PAUSADO en semana (sigue disponible manualmente con /mix):
-    # scheduler.add_job(
-    #     job_vocab_quiz,
-    #     CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
-    #     args=[application],
-    #     id="weekday_contextual_quiz",
-    #     replace_existing=True,
-    # )
-    # HUNT YOUR OWN BUG (Miércoles 07:40 PM — Delayed Self-Correction con tus propios errores reales)
-    scheduler.add_job(
-        job_bug_hunt,
-        CronTrigger(day_of_week="wed", hour=20, minute=40, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_bug_hunt",
-        replace_existing=True,
-    )
-    # CHECK-IN SEMANAL DE TÉRMINOS DIFÍCILES (Viernes 07:40 PM hábiles — selección múltiple sin escribir)
-    scheduler.add_job(
-        job_friday_hard_terms_checkin,
-        CronTrigger(day_of_week="fri", hour=19, minute=40, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="friday_hard_terms_checkin",
-        replace_existing=True,
-    )
-    # EVENING SPACED REVIEW (Lunes a Viernes 06:00 PM — reactivado desde las 09:15 PM; se omite en festivos):
-    scheduler.add_job(
-        job_nightly_review,
-        CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone=BOGOTA_TZ),
-        args=[application],
-        id="nightly_review",
-        replace_existing=True,
-    )
-
-    # SÁBADOS, DOMINGOS Y FESTIVOS EN COLOMBIA (Modo Flexible: prioriza /flash y /street)
-    scheduler.add_job(
-        job_weekend_rewrite,
-        CronTrigger(day_of_week="mon-sun", hour=8, minute=30, timezone=BOGOTA_TZ),
-        args=[application],
-        id="weekend_rewrite",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_flash_review,
-        CronTrigger(day_of_week="mon-sun", hour=11, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "consolidation", "limit": 5},
-        args=[application],
-        id="weekend_late_morning",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_vocab_quiz,
-        CronTrigger(day_of_week="mon-sun", hour=14, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "consolidation", "quiz_mode": "mix"},
-        args=[application],
-        id="weekend_prepositions",
-        replace_existing=True,
-    )
-    # Alternancia fines de semana y festivos 04:00 PM: Dom (y festivos Lun/Mié/Vie) -> /new | Sáb (y festivos Mar/Jue) -> /street
-    scheduler.add_job(
-        job_morning_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri,sun", hour=16, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"mode": "standard", "schedule_mode": "consolidation"},
-        args=[application],
-        id="weekend_afternoon_new",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_morning_new_terms,
-        CronTrigger(day_of_week="tue,thu,sat", hour=16, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"mode": "street", "schedule_mode": "consolidation"},
-        args=[application],
-        id="weekend_afternoon",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_weekend_production,
-        CronTrigger(day_of_week="mon-sun", hour=21, minute=30, timezone=BOGOTA_TZ),
-        args=[application],
-        id="weekend_production",
-        replace_existing=True,
-    )
-
-    # LECTURAS EN CONTEXTO + AUDIO (Sin evaluación)
-    # Weekdays (no festivos): 10:20 AM (/read) y 02:00 PM (/listen).
-    scheduler.add_job(
-        job_daily_reading,
-        CronTrigger(day_of_week="mon-fri", hour=10, minute=20, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_morning_reading",
-        replace_existing=True,
-    )
-
-    # PAUSADOS TEMPORALMENTE en Sábados, Domingos y Festivos (09:00 AM /read, 12:50 PM /listen, 03:00 PM /read)
-    # — Reactivar cuando el usuario indique.
-    # scheduler.add_job(
-    #     job_daily_reading,
-    #     CronTrigger(day_of_week="mon-sun", hour=9, minute=0, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "consolidation"},
-    #     args=[application],
-    #     id="weekend_morning_reading",
-    #     replace_existing=True,
-    # )
-    # scheduler.add_job(
-    #     job_daily_reading,
-    #     CronTrigger(day_of_week="mon-sun", hour=15, minute=0, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "consolidation"},
-    #     args=[application],
-    #     id="weekend_afternoon_reading",
-    #     replace_existing=True,
-    # )
-
-    # LECTURA LISTENING-FIRST (Audio + Quiz primero, botón para texto)
-    scheduler.add_job(
-        job_daily_reading,
-        CronTrigger(day_of_week="mon-fri", hour=14, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"listening_first": True, "schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_listening_first_reading",
-        replace_existing=True,
-    )
-    # PAUSADO TEMPORALMENTE (12:50 PM Sábados, Domingos y Festivos — reactivar cuando indique):
-    # scheduler.add_job(
-    #     job_daily_reading,
-    #     CronTrigger(day_of_week="mon-sun", hour=12, minute=50, timezone=BOGOTA_TZ),
-    #     kwargs={"listening_first": True, "schedule_mode": "consolidation"},
-    #     args=[application],
-    #     id="weekend_listening_first_reading",
-    #     replace_existing=True,
-    # )
-
-    # SHADOWING & FONÉTICA ES->EN — Lunes a Viernes 11:15 AM (hábiles) y Sábados 10:15 AM
-    scheduler.add_job(
-        job_shadowing_drill,
-        CronTrigger(day_of_week="mon-fri", hour=11, minute=15, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "weekday"},
-        args=[application],
-        id="weekday_shadowing_drill",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_shadowing_drill,
-        CronTrigger(day_of_week="sat", hour=10, minute=15, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "consolidation"},
-        args=[application],
-        id="weekend_shadowing_drill",
-        replace_existing=True,
-    )
-
-    # FLUENCY SPRINT 4-3-2 (Lun, Mié, Vie 12:00 PM) + HOT TAKE MICRO-DEBATE (Mar 12:00 PM)
-    # PAUSADOS en semana (siguen disponibles manualmente con /fluent y /debate):
-    # scheduler.add_job(
-    #     job_fluency_sprint,
-    #     CronTrigger(day_of_week="mon,wed,fri", hour=12, minute=0, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "weekday"},
-    #     args=[application],
-    #     id="fluency_sprint",
-    #     replace_existing=True,
-    # )
-    # scheduler.add_job(
-    #     job_micro_debate,
-    #     CronTrigger(day_of_week="tue", hour=12, minute=0, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "weekday"},
-    #     args=[application],
-    #     id="weekday_micro_debate",
-    #     replace_existing=True,
-    # )
-
-    # CONNECTED SPEECH LAB (/link) — Semana 03:40 PM (hábiles), Fin de semana/Festivos 05:00 PM
-    # PAUSADO en semana (sigue disponible manualmente con /link):
-    # scheduler.add_job(
-    #     job_connected_speech_drill,
-    #     CronTrigger(day_of_week="mon-fri", hour=15, minute=40, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "weekday"},
-    #     args=[application],
-    #     id="weekday_connected_speech",
-    #     replace_existing=True,
-    # )
-    scheduler.add_job(
-        job_connected_speech_drill,
-        CronTrigger(day_of_week="mon-sun", hour=17, minute=0, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "consolidation"},
-        args=[application],
-        id="weekend_connected_speech",
-        replace_existing=True,
-    )
-
-    # RETO SEMANAL DE ESCRITURA EXIGENTE (Domingos 07:00 PM)
-    scheduler.add_job(
-        job_weekly_writing,
-        CronTrigger(day_of_week="sun", hour=19, minute=0, timezone=BOGOTA_TZ),
-        args=[application],
-        id="weekly_writing_challenge",
-        replace_existing=True,
-    )
-
-    # PRE-GENERACIÓN SILENCIOSA ANTICIPADA (15 min antes de horarios clave — entrega en 0s y 0% fallos en vivo)
-    scheduler.add_job(
-        job_prewarm_vocab_quiz,
-        CronTrigger(day_of_week="mon-sun", hour=6, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"quiz_mode": "quiz"},
-        args=[application],
-        id="prewarm_daily_quiz",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri", hour=8, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"mode": "standard", "schedule_mode": "weekday"},
-        args=[application],
-        id="prewarm_weekday_new_terms",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_new_terms,
-        CronTrigger(day_of_week="tue,thu", hour=8, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"mode": "street", "schedule_mode": "weekday"},
-        args=[application],
-        id="prewarm_weekday_street_terms",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_reading,
-        CronTrigger(day_of_week="mon-fri", hour=10, minute=5, timezone=BOGOTA_TZ),
-        kwargs={"listening_first": False, "schedule_mode": "weekday"},
-        args=[application],
-        id="prewarm_weekday_morning_reading",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_reading,
-        CronTrigger(day_of_week="mon-fri", hour=13, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"listening_first": True, "schedule_mode": "weekday"},
-        args=[application],
-        id="prewarm_weekday_listening_reading",
-        replace_existing=True,
-    )
-    # PAUSADO (correspondía al /mix de 6:00 PM en semana):
-    # scheduler.add_job(
-    #     job_prewarm_vocab_quiz,
-    #     CronTrigger(day_of_week="mon-fri", hour=17, minute=45, timezone=BOGOTA_TZ),
-    #     kwargs={"schedule_mode": "weekday", "quiz_mode": "mix"},
-    #     args=[application],
-    #     id="prewarm_weekday_mix_quiz",
-    #     replace_existing=True,
-    # )
-    scheduler.add_job(
-        job_prewarm_vocab_quiz,
-        CronTrigger(day_of_week="mon-sun", hour=13, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"schedule_mode": "consolidation", "quiz_mode": "mix"},
-        args=[application],
-        id="prewarm_weekend_mix_quiz",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_new_terms,
-        CronTrigger(day_of_week="mon,wed,fri,sun", hour=15, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"mode": "standard", "schedule_mode": "consolidation"},
-        args=[application],
-        id="prewarm_weekend_new_terms",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        job_prewarm_new_terms,
-        CronTrigger(day_of_week="tue,thu,sat", hour=15, minute=45, timezone=BOGOTA_TZ),
-        kwargs={"mode": "street", "schedule_mode": "consolidation"},
-        args=[application],
-        id="prewarm_weekend_street_terms",
-        replace_existing=True,
-    )
+    _sync_dynamic_scheduler(application)
 
     scheduler.start()
     logger.info("APScheduler y menú de comandos iniciados en zona horaria America/Bogota (UTC-5).")

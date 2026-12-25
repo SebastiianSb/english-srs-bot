@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { ScheduleItem } from '../types/api';
 import { NotificationPrefs } from './storage';
 
 const REMINDER_DEFS: {
@@ -102,6 +103,7 @@ export function configureNotificationHandler(): void {
 export async function syncLocalNotifications(
   prefs: NotificationPrefs,
   promptIfMissing = true,
+  dynamicEntries?: ScheduleItem[],
 ): Promise<boolean> {
   if (Platform.OS === 'web') return false;
 
@@ -117,6 +119,32 @@ export async function syncLocalNotifications(
   if (!granted) return false;
 
   await ensureAndroidChannel();
+
+  if (dynamicEntries && dynamicEntries.length > 0) {
+    const seen = new Set<string>();
+    for (const ent of dynamicEntries) {
+      if (ent.enabled === false) continue;
+      if (typeof ent.hour !== 'number' || typeof ent.minute !== 'number') continue;
+      const dedupeKey = `${ent.hour}:${ent.minute}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const { hour, minute } = bogotaToLocalTime(ent.hour, ent.minute);
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: ent.label || 'English SRS Study Reminder',
+          body: `${ent.cmd || '/review'} · ${ent.note || 'Scheduled session ready'}`,
+          sound: 'default',
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          ...(Platform.OS === 'android' ? { channelId: ANDROID_CHANNEL_ID } : {}),
+        },
+      });
+    }
+    return true;
+  }
 
   for (const item of REMINDER_DEFS) {
     if (!prefs[item.key]) continue;

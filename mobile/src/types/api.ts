@@ -169,11 +169,26 @@ export interface GrammarLessonPayload {
   timestamp: string;
 }
 
+export interface ScheduleModuleSpec {
+  id: string;
+  cmd: string;
+  label: string;
+  note: string;
+}
+
 export interface ScheduleItem {
+  id?: string;
+  module?: string;
+  group?: 'daily' | 'weekday' | 'consolidation' | string;
+  hour?: number;
+  minute?: number;
+  days?: string;
+  enabled?: boolean;
   time: string;
   cmd: string;
   label: string;
   note: string;
+  raw_note?: string;
 }
 
 export interface ScheduleGroup {
@@ -189,7 +204,10 @@ export interface ScheduleData {
   day_mode: string;
   holiday_name: string;
   is_consolidation: boolean;
+  editable?: boolean;
   groups: ScheduleGroup[];
+  entries?: ScheduleItem[];
+  modules?: ScheduleModuleSpec[];
 }
 
 export interface WordSummary {

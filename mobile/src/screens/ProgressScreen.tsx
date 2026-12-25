@@ -1,6 +1,6 @@
-import { Award, BarChart3, CalendarDays, Flame, Settings, ShieldAlert } from 'lucide-react-native';
+import { Award, BarChart3, CalendarDays, Flame, Pencil, Plus, RotateCcw, Settings, ShieldAlert } from 'lucide-react-native';
 import React from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   MasteryRingCard,
   StabilityBucketsChart,
@@ -16,7 +16,24 @@ import { useApp } from '../context/AppContext';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
 
 export function ProgressScreen() {
-  const { palette, state, loading, refreshAll, openModal } = useApp();
+  const { palette, state, loading, refreshAll, openModal, runAction } = useApp();
+
+  const handleResetSchedule = () => {
+    Alert.alert(
+      'Reset Schedule',
+      'Restore all default automated schedule times across all platforms?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: () => {
+            void runAction({ action: 'schedule_reset' });
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <ScrollView
@@ -94,11 +111,32 @@ export function ProgressScreen() {
         </TactileCard>
       ) : null}
 
-      {/* Full Weekly Schedule (Read-only, Colombia timezone) */}
+      {/* Full Weekly Schedule (Editable & synced across all platforms) */}
       <View style={styles.schedHeader}>
-        <CalendarDays size={20} color={palette.cobalt} strokeWidth={2.5} />
-        <Text style={[styles.schedTitle, { color: palette.textPrimary }]}>Colombia Schedule</Text>
-        <BadgePill label={state.schedule_data.day_mode} bg={palette.cobaltSoft} fg={palette.cobaltText} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flex: 1, flexWrap: 'wrap' }}>
+          <CalendarDays size={20} color={palette.cobalt} strokeWidth={2.5} />
+          <Text style={[styles.schedTitle, { color: palette.textPrimary }]}>Schedule</Text>
+          <BadgePill label={state.schedule_data.day_mode} bg={palette.cobaltSoft} fg={palette.cobaltText} />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Pressable
+            onPress={handleResetSchedule}
+            style={[styles.schedIconBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+            hitSlop={6}
+          >
+            <RotateCcw size={15} color={palette.textSecondary} strokeWidth={2.4} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              openModal({ type: 'schedule' });
+            }}
+            style={[styles.addSlotBtn, { backgroundColor: palette.emerald, borderBottomColor: palette.emeraldLip }]}
+          >
+            <Plus size={14} color="#FFFFFF" strokeWidth={2.8} />
+            <Text style={styles.addSlotText}>Add</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={{ gap: SPACING.md }}>
@@ -118,17 +156,42 @@ export function ProgressScreen() {
             <Text style={[styles.grpSub, { color: palette.textMuted }]}>{grp.subtitle}</Text>
 
             <View style={{ marginTop: SPACING.md, gap: SPACING.sm }}>
-              {grp.items.map((it, idx) => (
-                <View key={`${it.time}-${idx}`} style={[styles.schedItem, { borderTopColor: palette.border }]}>
-                  <Text style={[styles.schedTime, { color: palette.cobaltText }]}>{it.time}</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.schedItemTitle, { color: palette.textPrimary }]}>{it.label}</Text>
-                    <Text style={[styles.schedItemMeta, { color: palette.textMuted }]}>
-                      {it.cmd} · {it.note}
-                    </Text>
-                  </View>
-                </View>
-              ))}
+              {grp.items.length === 0 ? (
+                <Text style={[styles.schedItemMeta, { color: palette.textMuted }]}>
+                  No slots scheduled. Tap + Add to create one.
+                </Text>
+              ) : (
+                grp.items.map((it, idx) => (
+                  <Pressable
+                    key={it.id || `${it.time}-${idx}`}
+                    onPress={() => {
+                      triggerHaptic('light');
+                      openModal({ type: 'schedule', item: it });
+                    }}
+                    style={[
+                      styles.schedItem,
+                      {
+                        borderTopColor: palette.border,
+                        opacity: it.enabled === false ? 0.55 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.schedTime, { color: palette.cobaltText }]}>{it.time}</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={[styles.schedItemTitle, { color: palette.textPrimary }]}>{it.label}</Text>
+                        {it.enabled === false ? (
+                          <BadgePill label="PAUSED" bg={palette.amberSoft} fg={palette.amberText} />
+                        ) : null}
+                      </View>
+                      <Text style={[styles.schedItemMeta, { color: palette.textMuted }]}>
+                        {it.cmd} · {it.note}
+                      </Text>
+                    </View>
+                    <Pencil size={14} color={palette.textMuted} strokeWidth={2.3} style={{ marginTop: 2 }} />
+                  </Pressable>
+                ))
+              )}
             </View>
           </TactileCard>
         ))}
@@ -207,9 +270,32 @@ const styles = StyleSheet.create({
   schedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: SPACING.sm,
     flexWrap: 'wrap',
     marginTop: SPACING.xs,
+  },
+  schedIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSlotBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: RADIUS.pill,
+    borderBottomWidth: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  addSlotText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
   schedTitle: {
     fontSize: 19,
