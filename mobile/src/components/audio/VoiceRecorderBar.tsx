@@ -9,6 +9,8 @@ import { Mic, Pause, Play, Send, Square, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { readLocalFileAsBase64 } from '../../services/api';
+import { setMicRecordingActive } from '../../services/activeAudioBus';
+import { playSfx } from '../../services/soundEffects';
 import { MONO_FONT, Palette, RADIUS, SPACING } from '../../theme/colors';
 import { triggerHaptic } from '../ui/TactilePrimitives';
 
@@ -93,10 +95,13 @@ export function VoiceRecorderBar({
       setRecordedUri(result.uri);
       setRecordedDuration(dur);
       setPhase('preview');
+      setMicRecordingActive(false);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       previewPlayer.replace({ uri: result.uri });
       triggerHaptic('medium');
+      playSfx('rec_stop');
     } catch (err) {
+      setMicRecordingActive(false);
       try {
         stream.stop();
       } catch {
@@ -112,6 +117,7 @@ export function VoiceRecorderBar({
   useEffect(() => {
     return () => {
       clearTimer();
+      setMicRecordingActive(false);
       try {
         if (stream.isStreaming) stream.stop();
       } catch {
@@ -133,6 +139,8 @@ export function VoiceRecorderBar({
         onError('Microphone permission is required for speaking practice.');
         return;
       }
+      setMicRecordingActive(true);
+      playSfx('rec_start');
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await stream.start();
       await stream.startFileRecordingAsync({ format: 'wav', directory: 'cache' });
@@ -151,6 +159,7 @@ export function VoiceRecorderBar({
         }
       }, 150);
     } catch (err) {
+      setMicRecordingActive(false);
       setPhase('idle');
       onError(err instanceof Error ? err.message : 'Unable to start microphone.');
     } finally {
@@ -187,6 +196,7 @@ export function VoiceRecorderBar({
   const handleSend = async () => {
     if (!recordedUri || sending) return;
     triggerHaptic('light');
+    playSfx('send');
     try {
       previewPlayer.pause();
       const b64 = await readLocalFileAsBase64(recordedUri);

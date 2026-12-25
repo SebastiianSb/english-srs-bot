@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { DEFAULT_FEEDBACK_PREFS, FeedbackPrefs } from './soundEffects';
 import { ThemeMode } from '../theme/colors';
 import { ConnectionConfig, DesktopState, WidgetPayload } from '../types/api';
 
@@ -13,6 +14,8 @@ const KEYS = {
   cachedWidget: 'english_srs_cached_widget_v1',
   notifEnabled: 'english_srs_notif_enabled',
   notifSlots: 'english_srs_notif_slots_v1',
+  feedbackPrefs: 'english_srs_feedback_prefs_v1',
+  sessionDraft: 'english_srs_session_draft_v1',
 } as const;
 
 export interface NotificationPrefs {
@@ -170,4 +173,39 @@ export async function loadNotificationPrefs(): Promise<NotificationPrefs> {
 
 export async function saveNotificationPrefs(prefs: NotificationPrefs): Promise<void> {
   await AsyncStorage.setItem(KEYS.notifSlots, JSON.stringify(prefs));
+}
+
+export async function loadFeedbackPrefs(): Promise<FeedbackPrefs> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.feedbackPrefs);
+    if (!raw) return DEFAULT_FEEDBACK_PREFS;
+    return { ...DEFAULT_FEEDBACK_PREFS, ...(JSON.parse(raw) as Partial<FeedbackPrefs>) };
+  } catch {
+    return DEFAULT_FEEDBACK_PREFS;
+  }
+}
+
+export async function saveFeedbackPrefs(prefs: FeedbackPrefs): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.feedbackPrefs, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadSessionDraft(): Promise<string> {
+  try {
+    return (await AsyncStorage.getItem(KEYS.sessionDraft)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function saveSessionDraft(text: string): Promise<void> {
+  try {
+    if (!text) await AsyncStorage.removeItem(KEYS.sessionDraft);
+    else await AsyncStorage.setItem(KEYS.sessionDraft, text);
+  } catch {
+    // ignore
+  }
 }

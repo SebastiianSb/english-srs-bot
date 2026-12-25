@@ -3,6 +3,12 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ConfettiBurst,
+  PopScaleBadge,
+  ShakeContainer,
+  SlideUpEntrance,
+} from '../components/ui/MotionEffects';
+import {
   BadgePill,
   SessionTopBar,
   TactileButton,
@@ -10,6 +16,7 @@ import {
   triggerHaptic,
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
+import { playSfx } from '../services/soundEffects';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -19,6 +26,7 @@ export function VocabQuizModal() {
   const { palette, state, runAction, busyAction, closeModal, startModule } = useApp();
   const [feedbackNote, setFeedbackNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
+  const [shakeKey, setShakeKey] = useState(0);
   const [lastResult, setLastResult] = useState<{
     title: string;
     mode: string;
@@ -54,7 +62,11 @@ export function VocabQuizModal() {
         score: prevSnapshot.score + (isOk ? 1 : 0),
         total: prevSnapshot.total,
       });
+      playSfx('complete');
+    } else {
+      playSfx(isOk ? 'correct' : 'wrong');
     }
+    if (!isOk) setShakeKey((k) => k + 1);
     triggerHaptic(isOk ? 'success' : 'error');
     setFeedbackNote({ ok: isOk, text: note || (isOk ? 'Correct!' : 'Check the explanation.') });
   };
@@ -108,10 +120,13 @@ export function VocabQuizModal() {
     return (
       <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <SessionTopBar progress={1} progressLabel="Done" barColor={palette.amber} palette={palette} onClose={closeModal} />
+        <ConfettiBurst triggerKey={`${score}-${total}`} />
         <View style={styles.doneWrap}>
-          <View style={[styles.trophyCircle, { backgroundColor: palette.amberSoft }]}>
-            <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
-          </View>
+          <PopScaleBadge triggerKey={`${score}-${total}`}>
+            <View style={[styles.trophyCircle, { backgroundColor: palette.amberSoft }]}>
+              <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
+            </View>
+          </PopScaleBadge>
           <Text style={[styles.doneTitle, { color: palette.textPrimary }]}>
             {title || 'Quiz Complete'}
           </Text>
@@ -219,6 +234,8 @@ export function VocabQuizModal() {
       </ScrollView>
 
       {feedbackNote ? (
+        <SlideUpEntrance triggerKey={`${quiz.current_index}-${feedbackNote.ok}`}>
+        <ShakeContainer triggerKey={feedbackNote.ok ? 0 : shakeKey}>
         <View
           style={[
             styles.feedbackSheet,
@@ -254,11 +271,14 @@ export function VocabQuizModal() {
             palette={palette}
             style={{ marginTop: SPACING.md }}
             onPress={() => {
+              playSfx('step_next');
               setFeedbackNote(null);
               setSelectedOpt(null);
             }}
           />
         </View>
+        </ShakeContainer>
+        </SlideUpEntrance>
       ) : null}
     </View>
   );

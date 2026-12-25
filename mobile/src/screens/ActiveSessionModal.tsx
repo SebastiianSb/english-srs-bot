@@ -13,6 +13,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   KeyboardAvoidingView,
   Platform,
@@ -27,6 +28,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
 import { VoiceRecorderBar } from '../components/audio/VoiceRecorderBar';
 import {
+  ConfettiBurst,
+  PopScaleBadge,
+  ShakeContainer,
+  SlideUpEntrance,
+} from '../components/ui/MotionEffects';
+import {
   BadgePill,
   RegisterBadge,
   SessionTopBar,
@@ -37,6 +44,8 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { MODULE_BY_COMMAND } from '../data/modules';
+import { playSfx } from '../services/soundEffects';
+import { loadSessionDraft, saveSessionDraft } from '../services/storage';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
 
 export function ActiveSessionModal() {
@@ -58,7 +67,21 @@ export function ActiveSessionModal() {
   const [textOpenForVoice, setTextOpenForVoice] = useState(false);
   const [sendingKind, setSendingKind] = useState<'text' | 'audio' | null>(null);
   const [micPhase, setMicPhase] = useState<'idle' | 'recording' | 'preview'>('idle');
+  const [shakeKey, setShakeKey] = useState(0);
   const pulseAnim = useRef(new Animated.Value(0.35)).current;
+
+  useEffect(() => {
+    void loadSessionDraft().then((saved) => {
+      if (saved) setDraft((cur) => cur || saved);
+    });
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void saveSessionDraft(draft);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [draft]);
 
   const active = state.active_challenge;
   const modSpec = active ? MODULE_BY_COMMAND[active.session_type] : undefined;
@@ -89,12 +112,16 @@ export function ActiveSessionModal() {
     const clean = draft.trim();
     if (!clean || sending) return;
     triggerHaptic('light');
+    playSfx('send');
     setSendingKind('text');
     try {
       const res = await submitReply({ text: clean });
       if (res) {
         setDraft('');
-        triggerHaptic(res.passed ? 'success' : 'error');
+        void saveSessionDraft('');
+        triggerHaptic(res.passed || res.completed ? 'success' : 'error');
+        playSfx(res.completed ? 'complete' : res.passed ? 'correct' : 'wrong');
+        if (!res.passed && !res.completed) setShakeKey((k) => k + 1);
       }
     } finally {
       setSendingKind(null);
@@ -106,11 +133,32 @@ export function ActiveSessionModal() {
     try {
       const res = await submitReply({ audio_b64: audioB64, duration: durationSec });
       if (res) {
-        triggerHaptic(res.passed ? 'success' : 'error');
+        triggerHaptic(res.passed || res.completed ? 'success' : 'error');
+        playSfx(res.completed ? 'complete' : res.passed ? 'correct' : 'wrong');
+        if (!res.passed && !res.completed) setShakeKey((k) => k + 1);
       }
     } finally {
       setSendingKind(null);
     }
+  };
+
+  const confirmFinish = () => {
+    Alert.alert(
+      'Finish Session',
+      'Wrap up this active session now? Your completed steps and streak stay saved.',
+      [
+        { text: 'Keep Practicing', style: 'cancel' },
+        {
+          text: 'Finish',
+          style: 'default',
+          onPress: () => {
+            triggerHaptic('success');
+            playSfx('complete');
+            void runAction({ action: 'finish' });
+          },
+        },
+      ],
+    );
   };
 
   // Completed session recap: keep full chat visible until next session starts
@@ -215,8 +263,11 @@ export function ActiveSessionModal() {
               </Text>
             ) : null}
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Session History"
               onPress={() => {
                 triggerHaptic('light');
+                playSfx('tap');
                 openModal({ type: 'history' });
               }}
               style={[styles.historyBtn, { backgroundColor: palette.surfaceMuted }]}
@@ -353,9 +404,12 @@ export function ActiveSessionModal() {
 
                 {active.total_steps > 1 ? (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next step"
                     disabled={Boolean(busyAction)}
                     onPress={() => {
                       triggerHaptic('light');
+                      playSfx('step_next');
                       void runAction({ action: 'skip' });
                     }}
                     style={[
@@ -379,10 +433,12 @@ export function ActiveSessionModal() {
                 ) : null}
 
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Finish session"
                   disabled={Boolean(busyAction)}
                   onPress={() => {
                     triggerHaptic('light');
-                    void runAction({ action: 'finish' });
+                    confirmFinish();
                   }}
                   style={[styles.helperBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
                 >
@@ -395,8 +451,13 @@ export function ActiveSessionModal() {
         ) : null}
       </ScrollView>
 
+      {/* Confetti celebration overlay on Workout Completion */}
+      <ConfettiBurst triggerKey={Boolean(lastEvalBanner?.completed)} />
+
       {/* Bottom Evaluation Result Sheet (Duolingo-style Slide-Up Banner) */}
       {lastEvalBanner ? (
+        <SlideUpEntrance triggerKey={`${lastEvalBanner.completed}-${lastEvalBanner.passed}-${lastEvalBanner.transcription}`}>
+        <ShakeContainer triggerKey={lastEvalBanner.passed || lastEvalBanner.completed ? 0 : shakeKey}>
         <View
           style={[
             styles.resultSheet,
@@ -417,13 +478,15 @@ export function ActiveSessionModal() {
         >
           <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
             <View style={styles.resultHeader}>
-              {lastEvalBanner.completed ? (
-                <Trophy size={24} color={palette.cobalt} strokeWidth={2.5} />
-              ) : lastEvalBanner.passed ? (
-                <CheckCircle2 size={24} color={palette.emerald} strokeWidth={2.6} />
-              ) : (
-                <XCircle size={24} color={palette.coral} strokeWidth={2.6} />
-              )}
+              <PopScaleBadge triggerKey={`${lastEvalBanner.completed}-${lastEvalBanner.passed}`}>
+                {lastEvalBanner.completed ? (
+                  <Trophy size={24} color={palette.cobalt} strokeWidth={2.5} />
+                ) : lastEvalBanner.passed ? (
+                  <CheckCircle2 size={24} color={palette.emerald} strokeWidth={2.6} />
+                ) : (
+                  <XCircle size={24} color={palette.coral} strokeWidth={2.6} />
+                )}
+              </PopScaleBadge>
               <Text
                 style={[
                   styles.resultTitle,
@@ -507,6 +570,8 @@ export function ActiveSessionModal() {
             }}
           />
         </View>
+        </ShakeContainer>
+        </SlideUpEntrance>
       ) : active && !active.awaiting_final_choice ? (
         /* Bottom Input Composer */
         <View

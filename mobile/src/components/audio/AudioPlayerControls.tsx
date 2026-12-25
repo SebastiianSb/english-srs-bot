@@ -1,8 +1,9 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Pause, Play, RotateCcw, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../../context/AppContext';
+import { claimActiveTts, releaseActiveTts } from '../../services/activeAudioBus';
 import { MONO_FONT, Palette, RADIUS, SPACING } from '../../theme/colors';
 import { ProgressBar, triggerHaptic } from '../ui/TactilePrimitives';
 
@@ -32,10 +33,32 @@ export function AudioPlayChip({
   const status = useAudioPlayerStatus(player);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState('');
+  const busTokenRef = useRef<number>(0);
 
   const currentKey = `${kind}:${term}`;
   const fg = accentColor ?? palette.cobaltText;
   const bg = accentColor ? `${accentColor}1E` : palette.cobaltSoft;
+
+  useEffect(() => {
+    if (!status.playing && busTokenRef.current) {
+      releaseActiveTts(busTokenRef.current);
+      busTokenRef.current = 0;
+    }
+  }, [status.playing]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // ignore
+      }
+      if (busTokenRef.current) {
+        releaseActiveTts(busTokenRef.current);
+        busTokenRef.current = 0;
+      }
+    };
+  }, [player]);
 
   const handlePress = async () => {
     triggerHaptic('light');
@@ -43,10 +66,21 @@ export function AudioPlayChip({
     if (loadedKey === currentKey && status.isLoaded) {
       if (status.playing) {
         player.pause();
+        if (busTokenRef.current) {
+          releaseActiveTts(busTokenRef.current);
+          busTokenRef.current = 0;
+        }
       } else {
         if (status.duration > 0 && status.currentTime >= status.duration - 0.3) {
           await player.seekTo(0);
         }
+        busTokenRef.current = claimActiveTts(() => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
         player.play();
       }
       return;
@@ -59,6 +93,13 @@ export function AudioPlayChip({
       if (!uri) return;
       player.replace({ uri });
       setLoadedKey(currentKey);
+      busTokenRef.current = claimActiveTts(() => {
+        try {
+          player.pause();
+        } catch {
+          // ignore
+        }
+      });
       player.play();
     } finally {
       setLoading(false);
@@ -108,11 +149,33 @@ export function AudioDeckPlayer({
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState('');
   const [rate, setRate] = useState<number>(1.0);
+  const busTokenRef = useRef<number>(0);
   const currentKey = `${kind}:${term}:${title}`;
 
   useEffect(() => {
     setLoadedKey('');
   }, [currentKey]);
+
+  useEffect(() => {
+    if (!status.playing && busTokenRef.current) {
+      releaseActiveTts(busTokenRef.current);
+      busTokenRef.current = 0;
+    }
+  }, [status.playing]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // ignore
+      }
+      if (busTokenRef.current) {
+        releaseActiveTts(busTokenRef.current);
+        busTokenRef.current = 0;
+      }
+    };
+  }, [player]);
 
   const togglePlay = async () => {
     triggerHaptic('light');
@@ -120,10 +183,21 @@ export function AudioDeckPlayer({
     if (loadedKey === currentKey && status.isLoaded) {
       if (status.playing) {
         player.pause();
+        if (busTokenRef.current) {
+          releaseActiveTts(busTokenRef.current);
+          busTokenRef.current = 0;
+        }
       } else {
         if (status.duration > 0 && status.currentTime >= status.duration - 0.3) {
           await player.seekTo(0);
         }
+        busTokenRef.current = claimActiveTts(() => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
         player.setPlaybackRate(rate, 'high');
         player.play();
       }
@@ -137,6 +211,13 @@ export function AudioDeckPlayer({
       if (!uri) return;
       player.replace({ uri });
       setLoadedKey(currentKey);
+      busTokenRef.current = claimActiveTts(() => {
+        try {
+          player.pause();
+        } catch {
+          // ignore
+        }
+      });
       player.setPlaybackRate(rate, 'high');
       player.play();
     } finally {

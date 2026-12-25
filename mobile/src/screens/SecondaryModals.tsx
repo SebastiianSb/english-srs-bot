@@ -7,6 +7,9 @@ import {
   Server,
   Sun,
   Trash2,
+  Vibrate,
+  Volume2,
+  VolumeX,
 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
@@ -33,6 +36,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { downloadChartToCache } from '../services/api';
 import { REMINDER_DEFS, sendTestNotification } from '../services/notifications';
+import { playSfx } from '../services/soundEffects';
 import { MONO_FONT, RADIUS, SPACING, ThemeMode } from '../theme/colors';
 
 export function SettingsModal() {
@@ -48,6 +52,8 @@ export function SettingsModal() {
     resetConnection,
     notificationPrefs,
     updateNotificationPrefs,
+    feedbackPrefs,
+    updateFeedbackPrefs,
     closeModal,
     showToast,
     state,
@@ -219,6 +225,92 @@ export function SettingsModal() {
               />
             ) : null}
           </View>
+        </TactileCard>
+
+        {/* Sounds & Feel (Independent from AI Voice/TTS & Reminders) */}
+        <TactileCard palette={palette}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {feedbackPrefs.sfxEnabled ? (
+                <Volume2 size={18} color={palette.emerald} strokeWidth={2.5} />
+              ) : (
+                <VolumeX size={18} color={palette.textMuted} strokeWidth={2.5} />
+              )}
+              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Sounds & Feel</Text>
+            </View>
+            <Switch
+              value={feedbackPrefs.sfxEnabled}
+              onValueChange={(v) => {
+                void updateFeedbackPrefs({ ...feedbackPrefs, sfxEnabled: v });
+                if (v) playSfx('correct', { force: true });
+              }}
+              trackColor={{ false: palette.surfaceMuted, true: palette.emerald }}
+            />
+          </View>
+          <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+            App chimes for taps, answers & completions. Completely separate from AI Voice/TTS pronunciation and your mic recordings.
+          </Text>
+
+          {feedbackPrefs.sfxEnabled ? (
+            <View style={{ gap: SPACING.sm, marginBottom: SPACING.md }}>
+              <Text style={[styles.label, { color: palette.textSecondary }]}>SFX VOLUME</Text>
+              <View style={styles.themeRow}>
+                {[
+                  { v: 0.25, label: '25%' },
+                  { v: 0.5, label: '50%' },
+                  { v: 0.75, label: '75%' },
+                  { v: 1.0, label: '100%' },
+                ].map((opt) => {
+                  const active = Math.abs(feedbackPrefs.sfxVolume - opt.v) < 0.08;
+                  return (
+                    <Pressable
+                      key={opt.label}
+                      onPress={() => {
+                        void updateFeedbackPrefs({ ...feedbackPrefs, sfxVolume: opt.v });
+                        playSfx('step_next', { force: true });
+                      }}
+                      style={[
+                        styles.themeOpt,
+                        {
+                          backgroundColor: active ? palette.emeraldSoft : palette.surfaceElevated,
+                          borderColor: active ? palette.emerald : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.themeLbl, { color: active ? palette.emeraldText : palette.textSecondary }]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={[styles.notifRow, { borderTopColor: palette.border, marginBottom: SPACING.sm }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Vibrate size={16} color={palette.cobaltText} strokeWidth={2.5} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.notifTitle, { color: palette.textPrimary }]}>Haptic Vibration</Text>
+                <Text style={[styles.notifTime, { color: palette.textMuted }]}>Tactile feedback on buttons & answers</Text>
+              </View>
+            </View>
+            <Switch
+              value={feedbackPrefs.hapticsEnabled}
+              onValueChange={(v) => void updateFeedbackPrefs({ ...feedbackPrefs, hapticsEnabled: v })}
+              trackColor={{ false: palette.surfaceMuted, true: palette.cobalt }}
+            />
+          </View>
+
+          <TactileButton
+            title="Test App Sound"
+            variant="secondary"
+            compact
+            fullWidth
+            palette={palette}
+            icon={<Volume2 size={15} color={palette.emerald} strokeWidth={2.5} />}
+            onPress={() => playSfx('complete', { force: true })}
+          />
         </TactileCard>
 
         {/* Local Reminders (Colombia Schedule) */}

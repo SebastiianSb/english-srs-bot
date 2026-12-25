@@ -28,17 +28,38 @@ import {
   X,
   Zap,
 } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
+  LayoutAnimation,
   Platform,
   Pressable,
   StyleProp,
   StyleSheet,
   Text,
+  UIManager,
   View,
   ViewStyle,
 } from 'react-native';
+import { getFeedbackPrefs, playSfx } from '../../services/soundEffects';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  try {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+  } catch {
+    // Fabric / New Arch handles LayoutAnimation automatically
+  }
+}
+
+function animateLayoutSmooth(): void {
+  try {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  } catch {
+    // ignore if unsupported
+  }
+}
 import { PracticeModuleSpec } from '../../data/modules';
 import {
   MONO_FONT,
@@ -52,6 +73,7 @@ import { ContentSection, SpoilerItem } from '../../types/api';
 
 export function triggerHaptic(kind: 'light' | 'medium' | 'success' | 'error' = 'light'): void {
   if (Platform.OS === 'web') return;
+  if (!getFeedbackPrefs().hapticsEnabled) return;
   try {
     if (kind === 'success') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     else if (kind === 'error') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -95,7 +117,16 @@ export function TactileButton({
   compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const [pressed, setPressed] = useState(false);
+  const pressAnim = useRef(new Animated.Value(0)).current;
+
+  const animatePress = (toValue: number) => {
+    Animated.spring(pressAnim, {
+      toValue,
+      friction: 7,
+      tension: 260,
+      useNativeDriver: true,
+    }).start();
+  };
 
   const scheme = (() => {
     switch (variant) {
@@ -121,14 +152,25 @@ export function TactileButton({
 
   const isGhost = variant === 'ghost';
   const lipHeight = isGhost ? 0 : compact ? 3 : 4;
+  const translateY = pressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, isGhost ? 0 : Math.max(1.5, lipHeight - 1)],
+  });
+  const scale = pressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.985],
+  });
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
       disabled={disabled || loading}
-      onPressIn={() => setPressed(true)}
-      onPressOut={() => setPressed(false)}
+      onPressIn={() => animatePress(1)}
+      onPressOut={() => animatePress(0)}
       onPress={() => {
         triggerHaptic('light');
+        playSfx('tap');
         onPress();
       }}
       style={[
@@ -137,17 +179,17 @@ export function TactileButton({
         disabled ? { opacity: 0.45 } : undefined,
       ]}
     >
-      <View
+      <Animated.View
         style={[
           styles.buttonBase,
           {
             backgroundColor: scheme.bg,
             borderColor: scheme.border,
             borderWidth: isGhost ? 0 : 1.5,
-            borderBottomWidth: pressed ? Math.min(1, lipHeight) : lipHeight,
-            marginTop: pressed && !isGhost ? Math.max(0, lipHeight - 1) : 0,
+            borderBottomWidth: lipHeight,
             paddingVertical: compact ? 10 : 14,
             paddingHorizontal: compact ? 14 : 20,
+            transform: [{ translateY }, { scale }],
           },
         ]}
       >
@@ -167,7 +209,7 @@ export function TactileButton({
             </Text>
           </View>
         )}
-      </View>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -298,6 +340,22 @@ export function ProgressBar({
 }) {
   const clamped = Math.max(0, Math.min(1, progress));
   const fillColor = color ?? palette.emerald;
+  const anim = useRef(new Animated.Value(clamped)).current;
+
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: clamped,
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [clamped, anim]);
+
+  const widthPct = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
+
   return (
     <View
       style={{
@@ -308,10 +366,10 @@ export function ProgressBar({
         width: '100%',
       }}
     >
-      <View
+      <Animated.View
         style={{
           height: '100%',
-          width: `${Math.round(clamped * 100)}%`,
+          width: widthPct,
           backgroundColor: fillColor,
           borderRadius: RADIUS.pill,
           minWidth: clamped > 0 ? height : 0,
@@ -327,7 +385,7 @@ export function ProgressBar({
             backgroundColor: 'rgba(255,255,255,0.3)',
           }}
         />
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -386,8 +444,12 @@ export function SpoilerReveal({
   const [revealed, setRevealed] = useState(initialRevealed);
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={revealed ? `Hide ${label}` : `Reveal ${label}`}
       onPress={() => {
         triggerHaptic('light');
+        playSfx('flip');
+        animateLayoutSmooth();
         setRevealed((v) => !v);
       }}
       style={[
@@ -447,8 +509,11 @@ export function SessionTopBar({
   return (
     <View style={[styles.topBar, { borderBottomColor: palette.border, backgroundColor: palette.surface }]}>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Close"
         onPress={() => {
           triggerHaptic('light');
+          playSfx('tap');
           onClose();
         }}
         hitSlop={10}
@@ -518,8 +583,12 @@ export function ExamplesAccordion({
       ]}
     >
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={open ? `Hide ${count} examples` : `Show ${count} examples`}
         onPress={() => {
           triggerHaptic('light');
+          playSfx('tap');
+          animateLayoutSmooth();
           setOpen((v) => !v);
         }}
         style={styles.accordionHeader}
@@ -1017,8 +1086,12 @@ function GrammarBonusCard({
       {hasDetails ? (
         <View style={styles.grammarDetailsWrap}>
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={detailsOpen ? 'Hide grammar explanation' : 'Show grammar explanation'}
             onPress={() => {
               triggerHaptic('light');
+              playSfx('tap');
+              animateLayoutSmooth();
               setDetailsOpen((v) => !v);
             }}
             style={[

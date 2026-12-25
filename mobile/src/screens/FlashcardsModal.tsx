@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
+import { ConfettiBurst, PopScaleBadge } from '../components/ui/MotionEffects';
 import {
   BadgePill,
   RegisterBadge,
@@ -19,6 +20,7 @@ import {
   triggerHaptic,
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
+import { playSfx } from '../services/soundEffects';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
 
 export function FlashcardsModal() {
@@ -40,6 +42,7 @@ export function FlashcardsModal() {
 
   const toggleFlip = () => {
     triggerHaptic('light');
+    playSfx('flip');
     const next = !flipped;
     setFlipped(next);
     Animated.spring(flipAnim, {
@@ -61,7 +64,9 @@ export function FlashcardsModal() {
 
   const rate = async (rating: 1 | 2 | 3 | 4) => {
     if (!session || busyAction) return;
+    const isLast = idx + 1 >= total;
     triggerHaptic(rating === 1 ? 'error' : rating >= 3 ? 'success' : 'medium');
+    playSfx(isLast ? 'complete' : rating === 1 ? 'wrong' : 'correct');
     await runAction({
       action: 'flash_rate',
       session_id: session.session_id,
@@ -75,10 +80,13 @@ export function FlashcardsModal() {
     return (
       <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <SessionTopBar progress={1} progressLabel="Done" palette={palette} onClose={closeModal} />
+        <ConfettiBurst triggerKey={results.length > 0} />
         <ScrollView contentContainerStyle={styles.doneContent}>
-          <View style={[styles.trophyCircle, { backgroundColor: palette.amberSoft }]}>
-            <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
-          </View>
+          <PopScaleBadge triggerKey={results.length}>
+            <View style={[styles.trophyCircle, { backgroundColor: palette.amberSoft }]}>
+              <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
+            </View>
+          </PopScaleBadge>
           <Text style={[styles.doneTitle, { color: palette.textPrimary }]}>Flash Sprint Complete!</Text>
           <Text style={[styles.doneSub, { color: palette.textSecondary }]}>
             You reviewed {results.length} FSRS card{results.length === 1 ? '' : 's'}.

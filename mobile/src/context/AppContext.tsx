@@ -13,17 +13,24 @@ import {
 } from '../services/api';
 import { configureNotificationHandler, syncLocalNotifications } from '../services/notifications';
 import {
+  DEFAULT_FEEDBACK_PREFS,
+  FeedbackPrefs,
+  setFeedbackPrefs as applyFeedbackPrefs,
+} from '../services/soundEffects';
+import {
   DEFAULT_NOTIFICATION_PREFS,
   NotificationPrefs,
   clearConnectionConfig,
   loadCachedState,
   loadCachedWidget,
   loadConnectionConfig,
+  loadFeedbackPrefs,
   loadNotificationPrefs,
   loadThemeMode,
   saveCachedState,
   saveCachedWidget,
   saveConnectionConfig,
+  saveFeedbackPrefs,
   saveNotificationPrefs,
   saveThemeMode,
 } from '../services/storage';
@@ -79,8 +86,10 @@ interface AppContextValue {
   toast: ToastMessage | null;
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
   notificationPrefs: NotificationPrefs;
+  feedbackPrefs: FeedbackPrefs;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   updateNotificationPrefs: (next: NotificationPrefs) => Promise<boolean>;
+  updateFeedbackPrefs: (next: FeedbackPrefs) => Promise<void>;
   refreshAll: (silent?: boolean) => Promise<void>;
   refreshWidget: (random?: boolean, mode?: 'smart' | 'new' | 'all') => Promise<void>;
   saveAndTestConnection: (baseUrl: string, token: string) => Promise<{ ok: boolean; message: string }>;
@@ -113,6 +122,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lastError, setLastError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [feedbackPrefs, setFeedbackPrefsState] = useState<FeedbackPrefs>(DEFAULT_FEEDBACK_PREFS);
   const [lastEvalBanner, setLastEvalBanner] = useState<EvalResultBanner | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -164,16 +174,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     configureNotificationHandler();
     (async () => {
-      const [cfg, savedTheme, savedNotif, cachedSt, cachedW] = await Promise.all([
+      const [cfg, savedTheme, savedNotif, savedFeedback, cachedSt, cachedW] = await Promise.all([
         loadConnectionConfig(),
         loadThemeMode(),
         loadNotificationPrefs(),
+        loadFeedbackPrefs(),
         loadCachedState(),
         loadCachedWidget(),
       ]);
       setConfig(cfg);
       setThemeModeState(savedTheme);
       setNotificationPrefs(savedNotif);
+      setFeedbackPrefsState(savedFeedback);
+      applyFeedbackPrefs(savedFeedback);
       if (savedNotif.enabled) {
         void syncLocalNotifications(savedNotif, false);
       }
@@ -230,6 +243,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [showToast],
   );
+
+  const updateFeedbackPrefs = useCallback(async (next: FeedbackPrefs): Promise<void> => {
+    setFeedbackPrefsState(next);
+    applyFeedbackPrefs(next);
+    await saveFeedbackPrefs(next);
+  }, []);
 
   const refreshWidget = useCallback(
     async (random = true, mode: 'smart' | 'new' | 'all' = 'smart') => {
@@ -749,8 +768,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toast,
       showToast,
       notificationPrefs,
+      feedbackPrefs,
       setThemeMode,
       updateNotificationPrefs,
+      updateFeedbackPrefs,
       refreshAll,
       refreshWidget,
       saveAndTestConnection,
@@ -775,6 +796,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loading,
       modal,
       notificationPrefs,
+      feedbackPrefs,
       palette,
       ready,
       refreshAll,
@@ -792,6 +814,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       themeMode,
       toast,
       updateNotificationPrefs,
+      updateFeedbackPrefs,
       widget,
     ],
   );
