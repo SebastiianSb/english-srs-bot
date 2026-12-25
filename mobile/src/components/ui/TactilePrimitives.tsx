@@ -738,7 +738,7 @@ function parseNativeSectionBlocks(
         .split(/\n+/)
         .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
         .filter(Boolean);
-      if (gCandidates.every((c) => /^(Structure|Formula|Starter|Example)/i.test(c) || para.startsWith('•'))) {
+      if (gCandidates.every((c) => /^(Structure|Formula|Starter|Example|De qu[eé] trata|Key rule|Explanation|Tip)/i.test(c) || para.startsWith('•'))) {
         grammarLines.push(...gCandidates);
         continue;
       }
@@ -796,6 +796,159 @@ function parseNativeSectionBlocks(
   }
 
   return { blocks, consumedSpoilerIdxs: consumed };
+}
+
+function parseGrammarBonusFields(lines: string[]): {
+  structure: string;
+  formula: string;
+  starter: string;
+  keyRule: string;
+  spanishTip: string;
+  extras: string[];
+} {
+  let structure = '';
+  let formula = '';
+  let starter = '';
+  let keyRule = '';
+  let spanishTip = '';
+  const extras: string[] = [];
+
+  for (const raw of lines) {
+    const clean = raw.replace(/^[•·\-]\s*/, '').trim();
+    if (!clean) continue;
+    if (/^structure\s*:/i.test(clean)) {
+      structure = clean.replace(/^structure\s*:\s*/i, '').trim();
+    } else if (/^formula\s*:/i.test(clean)) {
+      formula = clean.replace(/^formula\s*:\s*/i, '').trim();
+    } else if (/^starter\s*:/i.test(clean)) {
+      starter = clean.replace(/^starter\s*:\s*/i, '').trim();
+    } else if (/^key rule\s*:/i.test(clean)) {
+      keyRule = clean.replace(/^key rule\s*:\s*/i, '').trim();
+    } else if (/^de qu[eé] trata\s*:/i.test(clean)) {
+      spanishTip = clean.replace(/^de qu[eé] trata\s*:\s*/i, '').trim();
+    } else {
+      extras.push(clean);
+    }
+  }
+
+  return { structure, formula, starter, keyRule, spanishTip, extras };
+}
+
+function GrammarBonusCard({
+  lines,
+  palette,
+}: {
+  lines: string[];
+  palette: Palette;
+}) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const { structure, formula, starter, keyRule, spanishTip, extras } = parseGrammarBonusFields(lines);
+  const hasDetails = Boolean(keyRule || spanishTip || extras.length > 0);
+  const hasStructured = Boolean(structure || formula || starter || hasDetails);
+
+  if (!hasStructured) {
+    return null;
+  }
+
+  return (
+    <View
+      style={[
+        styles.grammarCard,
+        {
+          backgroundColor: palette.violetSoft,
+          borderColor: palette.violet,
+        },
+      ]}
+    >
+      {/* Header Row */}
+      <View style={styles.grammarHeaderRow}>
+        <View style={[styles.grammarBadgeIcon, { backgroundColor: palette.violet }]}>
+          <Sparkles size={12} color="#FFFFFF" strokeWidth={2.6} />
+        </View>
+        <Text style={[styles.grammarEyebrow, { color: palette.violetText }]}>GRAMMAR BONUS</Text>
+        <View style={[styles.grammarOptionalPill, { backgroundColor: palette.surface }]}>
+          <Text style={[styles.grammarOptionalText, { color: palette.violetText }]}>Optional</Text>
+        </View>
+      </View>
+
+      {/* Structure Title */}
+      {structure ? (
+        <Text style={[styles.grammarStructureTitle, { color: palette.textPrimary }]}>
+          {structure}
+        </Text>
+      ) : null}
+
+      {/* Formula & Starter Clean Inset Strips */}
+      {formula ? (
+        <View style={[styles.grammarStrip, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>FORMULA</Text>
+          <Text style={[styles.grammarFormulaText, { color: palette.textPrimary }]}>{formula}</Text>
+        </View>
+      ) : null}
+
+      {starter ? (
+        <View style={[styles.grammarStrip, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <Text style={[styles.grammarStripLabel, { color: palette.emeraldText }]}>STARTER</Text>
+          <Text style={[styles.grammarStarterText, { color: palette.textPrimary }]}>{starter}</Text>
+        </View>
+      ) : null}
+
+      {/* Collapsible Explanation Drawer (Key Rule + Spanish Tip) */}
+      {hasDetails ? (
+        <View style={styles.grammarDetailsWrap}>
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              setDetailsOpen((v) => !v);
+            }}
+            style={[
+              styles.grammarToggleBtn,
+              {
+                backgroundColor: palette.surface,
+                borderColor: detailsOpen ? palette.violet : palette.border,
+              },
+            ]}
+          >
+            <HelpCircle size={14} color={palette.violetText} strokeWidth={2.4} />
+            <Text style={[styles.grammarToggleText, { color: palette.violetText }]}>
+              {detailsOpen
+                ? 'Hide explanation'
+                : spanishTip && keyRule
+                  ? 'How it works (EN · ES)'
+                  : 'How it works'}
+            </Text>
+            {detailsOpen ? (
+              <ChevronUp size={16} color={palette.violetText} strokeWidth={2.6} />
+            ) : (
+              <ChevronDown size={16} color={palette.violetText} strokeWidth={2.6} />
+            )}
+          </Pressable>
+
+          {detailsOpen ? (
+            <View style={{ gap: SPACING.xs + 2, marginTop: SPACING.xs + 2 }}>
+              {keyRule ? (
+                <View style={[styles.grammarDetailBlock, { backgroundColor: palette.surface, borderLeftColor: palette.violet }]}>
+                  <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>KEY RULE</Text>
+                  <Text style={[styles.grammarDetailText, { color: palette.textPrimary }]}>{keyRule}</Text>
+                </View>
+              ) : null}
+              {spanishTip ? (
+                <View style={[styles.grammarDetailBlock, { backgroundColor: palette.surface, borderLeftColor: palette.cobalt }]}>
+                  <Text style={[styles.grammarStripLabel, { color: palette.cobaltText }]}>SPANISH TIP</Text>
+                  <Text style={[styles.grammarDetailText, { color: palette.textPrimary }]}>{spanishTip}</Text>
+                </View>
+              ) : null}
+              {extras.map((ex, idx) => (
+                <View key={idx} style={[styles.grammarDetailBlock, { backgroundColor: palette.surface, borderLeftColor: palette.borderLip }]}>
+                  <Text style={[styles.grammarDetailText, { color: palette.textPrimary }]}>{ex}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export function StructuredContent({
@@ -1015,29 +1168,7 @@ export function StructuredContent({
                 );
               }
               if (blk.kind === 'grammar') {
-                return (
-                  <View
-                    key={bi}
-                    style={[
-                      styles.sectionCard,
-                      {
-                        backgroundColor: palette.violetSoft,
-                        borderColor: palette.violet,
-                        borderLeftWidth: 4.5,
-                        gap: 6,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.sectionTitle, { color: palette.violetText, marginBottom: 0 }]}>
-                      {blk.label.toUpperCase()}
-                    </Text>
-                    {blk.lines.map((ln, li) => (
-                      <Text key={li} style={[styles.grammarLine, { color: palette.textPrimary }]}>
-                        {ln}
-                      </Text>
-                    ))}
-                  </View>
-                );
+                return <GrammarBonusCard key={bi} lines={blk.lines} palette={palette} />;
               }
               if (blk.kind === 'examples') {
                 return (
@@ -1252,10 +1383,97 @@ const styles = StyleSheet.create({
     lineHeight: 22.5,
     fontWeight: '700',
   },
-  grammarLine: {
+  grammarCard: {
+    borderRadius: RADIUS.lg,
+    borderWidth: 1.5,
+    borderLeftWidth: 4.5,
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  grammarHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  grammarBadgeIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grammarEyebrow: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  grammarOptionalPill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  grammarOptionalText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  grammarStructureTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    lineHeight: 21,
+    letterSpacing: -0.2,
+  },
+  grammarStrip: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.sm + 3,
+    paddingVertical: SPACING.sm,
+    gap: 2,
+  },
+  grammarStripLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  grammarFormulaText: {
     fontSize: 13.5,
+    fontWeight: '700',
+    fontFamily: MONO_FONT,
     lineHeight: 19,
+  },
+  grammarStarterText: {
+    fontSize: 13.5,
     fontWeight: '600',
+    lineHeight: 19,
+  },
+  grammarDetailsWrap: {
+    marginTop: 2,
+  },
+  grammarToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.sm + 3,
+    paddingVertical: SPACING.sm,
+  },
+  grammarToggleText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  grammarDetailBlock: {
+    borderRadius: RADIUS.md,
+    borderLeftWidth: 3.5,
+    paddingHorizontal: SPACING.sm + 3,
+    paddingVertical: SPACING.sm,
+    gap: 3,
+  },
+  grammarDetailText: {
+    fontSize: 13.5,
+    lineHeight: 19.5,
+    fontWeight: '500',
   },
   accordionWrap: {
     borderRadius: RADIUS.lg,
