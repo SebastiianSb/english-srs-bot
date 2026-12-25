@@ -56,6 +56,7 @@ export function ActiveSessionModal() {
   const [draft, setDraft] = useState('');
   const [textOpenForVoice, setTextOpenForVoice] = useState(false);
   const [sendingKind, setSendingKind] = useState<'text' | 'audio' | null>(null);
+  const [micPhase, setMicPhase] = useState<'idle' | 'recording' | 'preview'>('idle');
   const pulseAnim = useRef(new Animated.Value(0.35)).current;
 
   const active = state.active_challenge;
@@ -538,52 +539,55 @@ export function ActiveSessionModal() {
               </Pressable>
             </View>
           ) : (
-            <View style={{ gap: SPACING.sm }}>
+            <View style={micPhase === 'idle' ? styles.inputRow : { gap: SPACING.sm }}>
               <VoiceRecorderBar
                 palette={palette}
                 sending={sending}
                 onSendAudio={handleSendAudio}
+                onPhaseChange={setMicPhase}
                 onError={(msg) => showToast(msg, 'error')}
               />
-              <View style={styles.inputRow}>
-                <TextInput
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder="Write your sentence in English..."
-                  placeholderTextColor={palette.textMuted}
-                  multiline
-                  maxLength={1200}
-                  style={[
-                    styles.textInput,
-                    {
-                      backgroundColor: palette.background,
-                      borderColor: palette.border,
-                      color: palette.textPrimary,
-                    },
-                  ]}
-                />
-                <Pressable
-                  disabled={!draft.trim() || sending}
-                  onPress={handleSendText}
-                  style={[
-                    styles.sendCircle,
-                    {
-                      backgroundColor: draft.trim() ? palette.cobalt : palette.surfaceMuted,
-                      borderBottomColor: draft.trim() ? palette.cobaltLip : palette.border,
-                    },
-                  ]}
-                >
-                  {sending ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Send
-                      size={19}
-                      color={draft.trim() ? '#FFFFFF' : palette.textMuted}
-                      strokeWidth={2.5}
-                    />
-                  )}
-                </Pressable>
-              </View>
+              {micPhase === 'idle' ? (
+                <>
+                  <TextInput
+                    value={draft}
+                    onChangeText={setDraft}
+                    placeholder="Write your sentence in English..."
+                    placeholderTextColor={palette.textMuted}
+                    multiline
+                    maxLength={1200}
+                    style={[
+                      styles.textInput,
+                      {
+                        backgroundColor: palette.background,
+                        borderColor: palette.border,
+                        color: palette.textPrimary,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    disabled={!draft.trim() || sending}
+                    onPress={handleSendText}
+                    style={[
+                      styles.sendCircle,
+                      {
+                        backgroundColor: draft.trim() || sending ? palette.cobalt : palette.surfaceMuted,
+                        borderBottomColor: draft.trim() || sending ? palette.cobaltLip : palette.border,
+                      },
+                    ]}
+                  >
+                    {sending ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Send
+                        size={19}
+                        color={draft.trim() ? '#FFFFFF' : palette.textMuted}
+                        strokeWidth={2.5}
+                      />
+                    )}
+                  </Pressable>
+                </>
+              ) : null}
             </View>
           )}
         </View>

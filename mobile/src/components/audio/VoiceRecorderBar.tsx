@@ -22,6 +22,7 @@ export function VoiceRecorderBar({
   prominent = false,
   onSendAudio,
   onError,
+  onPhaseChange,
 }: {
   palette: Palette;
   disabled?: boolean;
@@ -29,8 +30,13 @@ export function VoiceRecorderBar({
   prominent?: boolean;
   onSendAudio: (audioB64: string, durationSec: number) => Promise<void>;
   onError: (msg: string) => void;
+  onPhaseChange?: (phase: 'idle' | 'recording' | 'preview') => void;
 }) {
   const [phase, setPhase] = useState<'idle' | 'recording' | 'preview'>('idle');
+
+  useEffect(() => {
+    onPhaseChange?.(phase);
+  }, [onPhaseChange, phase]);
   const [elapsed, setElapsed] = useState(0);
   const [recordedUri, setRecordedUri] = useState<string | null>(null);
   const [recordedDuration, setRecordedDuration] = useState(0);

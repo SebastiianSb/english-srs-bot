@@ -19,6 +19,12 @@ export function VocabQuizModal() {
   const { palette, state, runAction, busyAction, closeModal, startModule } = useApp();
   const [feedbackNote, setFeedbackNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
+  const [lastResult, setLastResult] = useState<{
+    title: string;
+    mode: string;
+    score: number;
+    total: number;
+  } | null>(null);
 
   const quiz = state.vocab_quiz;
   const finished = !quiz || quiz.finished;
@@ -26,6 +32,13 @@ export function VocabQuizModal() {
   const handlePick = async (optIdx: number) => {
     if (!quiz || selectedOpt !== null || busyAction) return;
     setSelectedOpt(optIdx);
+    const prevSnapshot = {
+      title: quiz.title,
+      mode: quiz.mode,
+      score: quiz.score,
+      total: quiz.total,
+      isLast: quiz.current_index + 1 >= quiz.total,
+    };
     const res = await runAction({
       action: 'vquiz',
       quiz_id: quiz.quiz_id,
@@ -34,13 +47,63 @@ export function VocabQuizModal() {
     });
     const note = res?.action_note ?? '';
     const isOk = note.includes('✅');
+    if (prevSnapshot.isLast || !res?.vocab_quiz || res.vocab_quiz.finished) {
+      setLastResult({
+        title: prevSnapshot.title,
+        mode: prevSnapshot.mode,
+        score: prevSnapshot.score + (isOk ? 1 : 0),
+        total: prevSnapshot.total,
+      });
+    }
     triggerHaptic(isOk ? 'success' : 'error');
     setFeedbackNote({ ok: isOk, text: note || (isOk ? 'Correct!' : 'Check the explanation.') });
   };
 
   if (finished) {
-    const score = quiz?.score ?? 0;
-    const total = quiz?.total ?? 0;
+    const resolved =
+      quiz && quiz.total > 0
+        ? { title: quiz.title, mode: quiz.mode, score: quiz.score, total: quiz.total }
+        : lastResult;
+
+    if (!resolved || resolved.total === 0) {
+      return (
+        <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+          <SessionTopBar title="Quiz" barColor={palette.amber} palette={palette} onClose={closeModal} />
+          <View style={styles.doneWrap}>
+            <View style={[styles.trophyCircle, { backgroundColor: palette.amberSoft }]}>
+              <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
+            </View>
+            <Text style={[styles.doneTitle, { color: palette.textPrimary }]}>No Active Quiz</Text>
+            <Text style={[styles.doneSub, { color: palette.textSecondary }]}>
+              Start a quick contextual quiz anytime to test your recall.
+            </Text>
+            <View style={{ width: '100%', gap: SPACING.sm, marginTop: SPACING.xl }}>
+              <TactileButton
+                title="Start Quiz"
+                variant="amber"
+                fullWidth
+                palette={palette}
+                onPress={() => {
+                  setFeedbackNote(null);
+                  setSelectedOpt(null);
+                  setLastResult(null);
+                  void startModule('quiz');
+                }}
+              />
+              <TactileButton
+                title="Done"
+                variant="secondary"
+                fullWidth
+                palette={palette}
+                onPress={closeModal}
+              />
+            </View>
+          </View>
+        </View>
+      );
+    }
+
+    const { score, total, title, mode } = resolved;
     const pct = total > 0 ? Math.round((score / total) * 100) : 0;
     return (
       <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -50,13 +113,13 @@ export function VocabQuizModal() {
             <Trophy size={42} color={palette.amber} strokeWidth={2.4} />
           </View>
           <Text style={[styles.doneTitle, { color: palette.textPrimary }]}>
-            {quiz?.title ?? 'Quiz Complete'}
+            {title || 'Quiz Complete'}
           </Text>
-          <Text style={[styles.scoreBig, { color: palette.emerald }]}>
+          <Text style={[styles.scoreBig, { color: pct >= 70 ? palette.emerald : palette.amber }]}>
             {score} / {total} ({pct}%)
           </Text>
           <Text style={[styles.doneSub, { color: palette.textSecondary }]}>
-            FSRS recognition logs synced safely (1-day quiz cap applied).
+            Nice work! Your progress is saved and synced.
           </Text>
           <View style={{ width: '100%', gap: SPACING.sm, marginTop: SPACING.xl }}>
             <TactileButton
@@ -67,7 +130,8 @@ export function VocabQuizModal() {
               onPress={() => {
                 setFeedbackNote(null);
                 setSelectedOpt(null);
-                void startModule((quiz?.mode as 'quiz' | 'mix' | 'weak') ?? 'quiz');
+                setLastResult(null);
+                void startModule((mode as 'quiz' | 'mix' | 'weak') ?? 'quiz');
               }}
             />
             <TactileButton
@@ -78,6 +142,7 @@ export function VocabQuizModal() {
               onPress={() => {
                 setFeedbackNote(null);
                 setSelectedOpt(null);
+                setLastResult(null);
                 closeModal();
               }}
             />

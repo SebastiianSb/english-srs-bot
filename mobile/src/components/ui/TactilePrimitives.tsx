@@ -3,6 +3,8 @@ import {
   BookOpen,
   Bug,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Eye,
   EyeOff,
@@ -477,6 +479,325 @@ export function SessionTopBar({
   );
 }
 
+const RAW_EMOJI_PREFIX_RE =
+  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴•·\-─=]+/u;
+
+function stripLeadingDecor(raw: string): string {
+  return raw.replace(RAW_EMOJI_PREFIX_RE, '').replace(/^[\s:]+/, '').trim();
+}
+
+function cleanInlineEmoji(raw: string): string {
+  return raw
+    .replace(/\((?:[🇺🇸🇬🇧🇨🇦🇦🇺🇮🇪🇳🇿\s]+)\)/gu, '')
+    .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function ExamplesAccordion({
+  title,
+  lines,
+  palette,
+}: {
+  title: string;
+  lines: string[];
+  palette: Palette;
+}) {
+  const [open, setOpen] = useState(false);
+  const count = lines.length;
+  return (
+    <View
+      style={[
+        styles.accordionWrap,
+        {
+          backgroundColor: palette.surface,
+          borderColor: open ? palette.violet : palette.border,
+          borderBottomColor: open ? palette.violetLip : palette.borderLip,
+        },
+      ]}
+    >
+      <Pressable
+        onPress={() => {
+          triggerHaptic('light');
+          setOpen((v) => !v);
+        }}
+        style={styles.accordionHeader}
+      >
+        <View style={[styles.accordionIconBox, { backgroundColor: palette.violetSoft }]}>
+          <BookOpen size={15} color={palette.violetText} strokeWidth={2.5} />
+        </View>
+        <Text style={[styles.accordionTitle, { color: palette.textPrimary }]}>
+          {open ? `Hide ${count} examples` : title || `Show ${count} examples`}
+        </Text>
+        <View style={[styles.accordionCountPill, { backgroundColor: palette.violetSoft }]}>
+          <Text style={[styles.accordionCountText, { color: palette.violetText }]}>{count}</Text>
+        </View>
+        {open ? (
+          <ChevronUp size={18} color={palette.violetText} strokeWidth={2.6} />
+        ) : (
+          <ChevronDown size={18} color={palette.textSecondary} strokeWidth={2.6} />
+        )}
+      </Pressable>
+      {open ? (
+        <View style={[styles.accordionBody, { borderTopColor: palette.border }]}>
+          {lines.map((line, idx) => {
+            const cleaned = line.replace(/^\d+\.\s*/, '').trim();
+            return (
+              <View
+                key={idx}
+                style={[
+                  styles.exampleItem,
+                  { backgroundColor: palette.surfaceElevated, borderLeftColor: palette.violet },
+                ]}
+              >
+                <Text style={[styles.exampleNum, { color: palette.violetText }]}>{idx + 1}</Text>
+                <Text style={[styles.exampleText, { color: palette.textPrimary }]}>{cleaned}</Text>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+type ParsedBlock =
+  | { kind: 'meta_badges'; items: string[] }
+  | { kind: 'field'; label: string; value: string; isSpoiler?: boolean; spoilerText?: string; isMono?: boolean }
+  | { kind: 'challenge'; label: string; body: string }
+  | { kind: 'context_shift'; label: string; body: string }
+  | { kind: 'grammar'; label: string; lines: string[] }
+  | { kind: 'examples'; label: string; lines: string[] }
+  | { kind: 'paragraph'; text: string };
+
+const KNOWN_FIELD_LABELS = [
+  'PRONUNCIATION',
+  'SPANISH MEANING',
+  'MEANING',
+  'DEFINITION',
+  'PRIMARY CONTEXT',
+  'OTHER CONTEXT',
+  'GLOBAL ENGLISH',
+  'REGIONAL USAGE',
+  'NEXT REVIEW',
+  'COLLOCATIONS',
+  'SYNONYMS',
+  'USAGE',
+  'REGISTER',
+  'SOCIAL REGISTER',
+];
+
+function parseNativeSectionBlocks(
+  rawTitle: string,
+  rawBody: string,
+  spoilers: SpoilerItem[],
+  spoilerIndices: number[],
+): { blocks: ParsedBlock[]; consumedSpoilerIdxs: Set<number> } {
+  const consumed = new Set<number>();
+  const availableSpoilers = spoilerIndices.filter((si) => Boolean(spoilers[si]));
+  let spoilerCursor = 0;
+
+  const takeNextSpoiler = (): { idx: number; item: SpoilerItem } | null => {
+    while (spoilerCursor < availableSpoilers.length) {
+      const idx = availableSpoilers[spoilerCursor++];
+      if (spoilers[idx]) {
+        consumed.add(idx);
+        return { idx, item: spoilers[idx] };
+      }
+    }
+    return null;
+  };
+
+  const blocks: ParsedBlock[] = [];
+  const cleanTitle = stripLeadingDecor(rawTitle || '');
+  const titleUpper = cleanTitle.toUpperCase();
+
+  // Standalone EXAMPLES (N) section
+  if (/^EXAMPLES\s*(\(\d+\))?/i.test(titleUpper)) {
+    const exLines = rawBody
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (exLines.length > 0) {
+      blocks.push({ kind: 'examples', label: `Show ${exLines.length} examples`, lines: exLines });
+      return { blocks, consumedSpoilerIdxs: consumed };
+    }
+  }
+
+  // Standalone GRAMMAR section
+  if (titleUpper.includes('GRAMMAR')) {
+    const gLines = rawBody
+      .split(/\n+/)
+      .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
+      .filter((l) => l.length > 0);
+    if (gLines.length > 0) {
+      blocks.push({ kind: 'grammar', label: 'Grammar Bonus (Optional)', lines: gLines });
+      return { blocks, consumedSpoilerIdxs: consumed };
+    }
+  }
+
+  // Parse body line-by-line / paragraph-by-paragraph for flat Telegram-style sections
+  const paragraphs = rawBody
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let inGrammar = false;
+  let grammarLines: string[] = [];
+  let inExamples = false;
+  let exampleLines: string[] = [];
+  const metaBadges: string[] = [];
+
+  const flushGrammar = () => {
+    if (grammarLines.length > 0) {
+      blocks.push({ kind: 'grammar', label: 'Grammar Bonus (Optional)', lines: grammarLines });
+      grammarLines = [];
+    }
+    inGrammar = false;
+  };
+
+  const flushExamples = () => {
+    if (exampleLines.length > 0) {
+      blocks.push({ kind: 'examples', label: `Show ${exampleLines.length} examples`, lines: exampleLines });
+      exampleLines = [];
+    }
+    inExamples = false;
+  };
+
+  for (const para of paragraphs) {
+    const stripped = stripLeadingDecor(para);
+    const upper = stripped.toUpperCase();
+
+    if (/^EXAMPLES\s*(\(\d+\))?/i.test(upper)) {
+      flushGrammar();
+      inExamples = true;
+      const afterLines = para
+        .split(/\n+/)
+        .slice(1)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (afterLines.length) exampleLines.push(...afterLines);
+      continue;
+    }
+
+    if (inExamples) {
+      const exCandidates = para
+        .split(/\n+/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (exCandidates.every((c) => /^\d+\.\s/.test(c))) {
+        exampleLines.push(...exCandidates);
+        continue;
+      }
+      flushExamples();
+    }
+
+    if (upper.startsWith('PRACTICE —') || upper.startsWith('PRACTICE -') || upper.startsWith('STEP ')) {
+      const cleanStep = stripped.replace(/\s*\[[●○\s]+\]\s*/g, '').trim();
+      if (cleanStep) metaBadges.push(cleanStep);
+      continue;
+    }
+
+    if (upper.startsWith('TARGET TERM:')) {
+      const val = stripped.slice('TARGET TERM:'.length).trim();
+      val
+        .split('·')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((p) => metaBadges.push(p));
+      continue;
+    }
+
+    if (upper.startsWith('CONTEXT SHIFT:')) {
+      flushGrammar();
+      const body = stripped.slice('CONTEXT SHIFT:'.length).trim();
+      blocks.push({ kind: 'context_shift', label: 'Context Shift', body: cleanInlineEmoji(body) });
+      continue;
+    }
+
+    if (upper.startsWith('CHALLENGE:') || upper === 'CHALLENGE') {
+      flushGrammar();
+      const body = stripped.replace(/^CHALLENGE\s*:?\s*/i, '').trim();
+      blocks.push({ kind: 'challenge', label: 'Challenge', body: cleanInlineEmoji(body) });
+      continue;
+    }
+
+    if (upper.startsWith('GRAMMAR BONUS')) {
+      inGrammar = true;
+      const rest = para
+        .split(/\n+/)
+        .slice(1)
+        .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
+        .filter(Boolean);
+      if (rest.length) grammarLines.push(...rest);
+      continue;
+    }
+
+    if (inGrammar) {
+      const gCandidates = para
+        .split(/\n+/)
+        .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
+        .filter(Boolean);
+      if (gCandidates.every((c) => /^(Structure|Formula|Starter|Example)/i.test(c) || para.startsWith('•'))) {
+        grammarLines.push(...gCandidates);
+        continue;
+      }
+      flushGrammar();
+    }
+
+    const matchedField = KNOWN_FIELD_LABELS.find((lbl) => upper.startsWith(`${lbl}:`));
+    if (matchedField) {
+      const rawVal = stripped.slice(matchedField.length + 1).trim();
+      const hasSpoilerMarker = rawVal.includes('••••') || matchedField === 'SPANISH MEANING';
+      if (hasSpoilerMarker) {
+        const sp = takeNextSpoiler();
+        if (sp) {
+          blocks.push({
+            kind: 'field',
+            label: matchedField,
+            value: '',
+            isSpoiler: true,
+            spoilerText: sp.item.text,
+          });
+          continue;
+        }
+        const cleanedFallback = rawVal.replace(/••••/g, '').trim();
+        if (cleanedFallback) {
+          blocks.push({ kind: 'field', label: matchedField, value: cleanInlineEmoji(cleanedFallback) });
+        } else {
+          blocks.push({
+            kind: 'field',
+            label: matchedField,
+            value: 'Tap Peek Card or open Word Details to see the meaning.',
+          });
+        }
+        continue;
+      }
+      blocks.push({
+        kind: 'field',
+        label: matchedField,
+        value: cleanInlineEmoji(rawVal.replace(/••••/g, '').trim()),
+        isMono: matchedField === 'PRONUNCIATION',
+      });
+      continue;
+    }
+
+    const cleanPara = cleanInlineEmoji(stripped.replace(/••••/g, '').trim());
+    if (cleanPara) {
+      blocks.push({ kind: 'paragraph', text: cleanPara });
+    }
+  }
+
+  flushGrammar();
+  flushExamples();
+
+  if (metaBadges.length > 0) {
+    blocks.unshift({ kind: 'meta_badges', items: metaBadges });
+  }
+
+  return { blocks, consumedSpoilerIdxs: consumed };
+}
+
 export function StructuredContent({
   sections,
   spoilers,
@@ -493,103 +814,267 @@ export function StructuredContent({
   return (
     <View style={{ gap: SPACING.md }}>
       {sections.map((sec, i) => {
-        const upperTitle = (sec.title || '').toUpperCase();
-        const isAzure = upperTitle.includes('AZURE') || sec.body.includes('Accuracy ') && sec.body.includes('Fluency ');
-        const isUpgrade = upperTitle.includes('C1 UPGRADE') || upperTitle.includes('NATURAL POLISH');
-        const isChallenge = upperTitle.includes('CHALLENGE') || upperTitle.includes('YOUR TURN');
-        const isGrammar = upperTitle.includes('GRAMMAR');
-        const isPrudence = upperTitle.includes('SOCIAL') || upperTitle.includes('PRUDENCE');
+        const rawCleanTitle = stripLeadingDecor(sec.title || '');
+        const upperTitle = rawCleanTitle.toUpperCase();
+        const isAzure =
+          upperTitle.includes('AZURE') ||
+          (sec.body.includes('Accuracy ') && sec.body.includes('Fluency '));
+        const isUpgrade =
+          upperTitle.includes('C1 UPGRADE') || upperTitle.includes('NATURAL POLISH');
+        const isChallengeSec =
+          upperTitle === 'CHALLENGE' || upperTitle.includes('YOUR TURN');
+        const isPrudence =
+          upperTitle.includes('SOCIAL') || upperTitle.includes('PRUDENCE');
 
-        const accent = isAzure
-          ? palette.sky
-          : isChallenge
-            ? palette.cobalt
-            : isGrammar
-              ? palette.violet
-              : isUpgrade
-                ? palette.emerald
-                : isPrudence
-                  ? palette.amber
-                  : palette.border;
+        // Special styled feedback cards (Azure / Upgrade / Prudence)
+        if (isAzure || isUpgrade || isPrudence) {
+          const accent = isAzure ? palette.sky : isUpgrade ? palette.emerald : palette.amber;
+          const softBg = isAzure ? palette.skySoft : isUpgrade ? palette.emeraldSoft : palette.amberSoft;
+          const labelColor = isAzure ? palette.skyText : isUpgrade ? palette.emeraldText : palette.amberText;
 
-        const softBg = isAzure
-          ? palette.skySoft
-          : isChallenge
-            ? palette.cobaltSoft
-            : isGrammar
-              ? palette.violetSoft
-              : isUpgrade
-                ? palette.emeraldSoft
-                : isPrudence
-                  ? palette.amberSoft
-                  : palette.surfaceElevated;
+          return (
+            <View
+              key={`${sec.title}-${i}`}
+              style={[
+                styles.sectionCard,
+                { backgroundColor: softBg, borderColor: accent, borderLeftWidth: 4.5 },
+              ]}
+            >
+              {rawCleanTitle ? (
+                <Text style={[styles.sectionTitle, { color: labelColor }]}>{rawCleanTitle}</Text>
+              ) : null}
+              {sec.body ? (
+                <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
+                  {cleanInlineEmoji(sec.body.replace(/••••/g, '').trim())}
+                </Text>
+              ) : null}
+              {sec.quotes.length > 0 ? (
+                <View style={{ gap: SPACING.sm, marginTop: SPACING.sm }}>
+                  {sec.quotes.map((q, qi) => (
+                    <View
+                      key={qi}
+                      style={[
+                        styles.quoteBox,
+                        { backgroundColor: palette.surface, borderLeftColor: accent, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.quoteText, { color: palette.textPrimary }]}>{q}</Text>
+                      {isUpgrade && onPlayUpgrade ? (
+                        <Pressable
+                          onPress={() => onPlayUpgrade(q)}
+                          style={[styles.inlineAudioBtn, { backgroundColor: palette.cobaltSoft }]}
+                        >
+                          <Volume2 size={14} color={palette.cobaltText} strokeWidth={2.4} />
+                          <Text style={[styles.inlineAudioText, { color: palette.cobaltText }]}>Listen</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          );
+        }
 
-        const labelColor = isAzure
-          ? palette.skyText
-          : isChallenge
-            ? palette.cobaltText
-            : isGrammar
-              ? palette.violetText
-              : isUpgrade
-                ? palette.emeraldText
-                : isPrudence
-                  ? palette.amberText
-                  : palette.textSecondary;
+        // Dedicated standalone Challenge section
+        if (isChallengeSec) {
+          return (
+            <View
+              key={`${sec.title}-${i}`}
+              style={[
+                styles.sectionCard,
+                {
+                  backgroundColor: palette.cobaltSoft,
+                  borderColor: palette.cobalt,
+                  borderLeftWidth: 5,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: palette.cobaltText }]}>
+                {rawCleanTitle || 'CHALLENGE'}
+              </Text>
+              <Text style={[styles.challengeBodyText, { color: palette.textPrimary }]}>
+                {cleanInlineEmoji(sec.body.replace(/••••/g, '').trim())}
+              </Text>
+            </View>
+          );
+        }
+
+        // Smart native parser for vocab cards, practice steps, grammar bonus & examples
+        const { blocks, consumedSpoilerIdxs } = parseNativeSectionBlocks(
+          sec.title,
+          sec.body,
+          spoilers,
+          sec.spoiler_indices,
+        );
+        const remainingSpoilers = sec.spoiler_indices.filter((si) => !consumedSpoilerIdxs.has(si));
+        const hasTitleBadge =
+          rawCleanTitle &&
+          !/^EXAMPLES\s*(\(\d+\))?/i.test(upperTitle) &&
+          !upperTitle.includes('GRAMMAR');
 
         return (
-          <View
-            key={`${sec.title}-${i}`}
-            style={[
-              styles.sectionCard,
-              {
-                backgroundColor: softBg,
-                borderColor: accent,
-                borderLeftWidth: isChallenge || isAzure || isUpgrade || isGrammar || isPrudence ? 4.5 : 1.5,
-              },
-            ]}
-          >
-            {sec.title ? (
-              <Text style={[styles.sectionTitle, { color: labelColor }]}>{sec.title}</Text>
-            ) : null}
-
-            {sec.body ? (
-              <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
-                {sec.body.replace(/••••/g, '—').trim()}
+          <View key={`${sec.title}-${i}`} style={{ gap: SPACING.sm }}>
+            {hasTitleBadge ? (
+              <Text style={[styles.nativeHeader, { color: palette.textPrimary }]}>
+                {rawCleanTitle}
               </Text>
             ) : null}
 
+            {blocks.map((blk, bi) => {
+              if (blk.kind === 'meta_badges') {
+                return (
+                  <View key={bi} style={styles.metaBadgesWrap}>
+                    {blk.items.map((lbl, li) => (
+                      <BadgePill
+                        key={li}
+                        label={lbl}
+                        bg={li === 0 ? palette.cobaltSoft : palette.surfaceMuted}
+                        fg={li === 0 ? palette.cobaltText : palette.textSecondary}
+                      />
+                    ))}
+                  </View>
+                );
+              }
+              if (blk.kind === 'field') {
+                if (blk.isSpoiler && blk.spoilerText) {
+                  return (
+                    <SpoilerReveal
+                      key={bi}
+                      label={blk.label}
+                      text={blk.spoilerText}
+                      palette={palette}
+                    />
+                  );
+                }
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.fieldRow,
+                      { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                    ]}
+                  >
+                    <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
+                      {blk.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.fieldValue,
+                        { color: blk.isMono ? palette.cobaltText : palette.textPrimary },
+                        blk.isMono ? { fontFamily: MONO_FONT } : undefined,
+                      ]}
+                    >
+                      {blk.value}
+                    </Text>
+                  </View>
+                );
+              }
+              if (blk.kind === 'context_shift') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.sectionCard,
+                      {
+                        backgroundColor: palette.skySoft,
+                        borderColor: palette.sky,
+                        borderLeftWidth: 4,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.sectionTitle, { color: palette.skyText }]}>
+                      {blk.label.toUpperCase()}
+                    </Text>
+                    <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
+                      {blk.body}
+                    </Text>
+                  </View>
+                );
+              }
+              if (blk.kind === 'challenge') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.sectionCard,
+                      {
+                        backgroundColor: palette.cobaltSoft,
+                        borderColor: palette.cobalt,
+                        borderLeftWidth: 5,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.sectionTitle, { color: palette.cobaltText }]}>
+                      {blk.label.toUpperCase()}
+                    </Text>
+                    <Text style={[styles.challengeBodyText, { color: palette.textPrimary }]}>
+                      {blk.body}
+                    </Text>
+                  </View>
+                );
+              }
+              if (blk.kind === 'grammar') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.sectionCard,
+                      {
+                        backgroundColor: palette.violetSoft,
+                        borderColor: palette.violet,
+                        borderLeftWidth: 4.5,
+                        gap: 6,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.sectionTitle, { color: palette.violetText, marginBottom: 0 }]}>
+                      {blk.label.toUpperCase()}
+                    </Text>
+                    {blk.lines.map((ln, li) => (
+                      <Text key={li} style={[styles.grammarLine, { color: palette.textPrimary }]}>
+                        {ln}
+                      </Text>
+                    ))}
+                  </View>
+                );
+              }
+              if (blk.kind === 'examples') {
+                return (
+                  <ExamplesAccordion
+                    key={bi}
+                    title={blk.label}
+                    lines={blk.lines}
+                    palette={palette}
+                  />
+                );
+              }
+              return (
+                <Text key={bi} style={[styles.sectionBody, { color: palette.textPrimary }]}>
+                  {blk.text}
+                </Text>
+              );
+            })}
+
             {sec.quotes.length > 0 ? (
-              <View style={{ gap: SPACING.sm, marginTop: SPACING.sm }}>
+              <View style={{ gap: SPACING.sm }}>
                 {sec.quotes.map((q, qi) => (
                   <View
                     key={qi}
                     style={[
                       styles.quoteBox,
-                      {
-                        backgroundColor: palette.surface,
-                        borderLeftColor: palette.cobalt,
-                        borderColor: palette.border,
-                      },
+                      { backgroundColor: palette.surfaceElevated, borderLeftColor: palette.cobalt, borderColor: palette.border },
                     ]}
                   >
                     <Text style={[styles.quoteText, { color: palette.textPrimary }]}>{q}</Text>
-                    {isUpgrade && onPlayUpgrade ? (
-                      <Pressable
-                        onPress={() => onPlayUpgrade(q)}
-                        style={[styles.inlineAudioBtn, { backgroundColor: palette.cobaltSoft }]}
-                      >
-                        <Volume2 size={14} color={palette.cobaltText} strokeWidth={2.4} />
-                        <Text style={[styles.inlineAudioText, { color: palette.cobaltText }]}>Listen</Text>
-                      </Pressable>
-                    ) : null}
                   </View>
                 ))}
               </View>
             ) : null}
 
-            {sec.spoiler_indices.length > 0 ? (
-              <View style={{ gap: SPACING.sm, marginTop: SPACING.sm }}>
-                {sec.spoiler_indices.map((si) => {
+            {remainingSpoilers.length > 0 ? (
+              <View style={{ gap: SPACING.sm }}>
+                {remainingSpoilers.map((si) => {
                   const sp = spoilers[si];
                   if (!sp) return null;
                   return (
@@ -732,5 +1217,105 @@ const styles = StyleSheet.create({
   inlineAudioText: {
     fontSize: 12,
     fontWeight: '800',
+  },
+  nativeHeader: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+    marginBottom: 2,
+  },
+  metaBadgesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 2,
+  },
+  fieldRow: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    gap: 2,
+  },
+  fieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  fieldValue: {
+    fontSize: 14.5,
+    lineHeight: 20.5,
+    fontWeight: '600',
+  },
+  challengeBodyText: {
+    fontSize: 15.5,
+    lineHeight: 22.5,
+    fontWeight: '700',
+  },
+  grammarLine: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  accordionWrap: {
+    borderRadius: RADIUS.lg,
+    borderWidth: 1.5,
+    borderBottomWidth: 3.5,
+    overflow: 'hidden',
+  },
+  accordionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 3,
+  },
+  accordionIconBox: {
+    width: 30,
+    height: 30,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accordionTitle: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  accordionCountPill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  accordionCountText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  accordionBody: {
+    borderTopWidth: 1,
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  exampleItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+    borderRadius: RADIUS.md,
+    borderLeftWidth: 3.5,
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: SPACING.sm,
+  },
+  exampleNum: {
+    fontSize: 12,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+    marginTop: 1,
+  },
+  exampleText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 19.5,
+    fontWeight: '500',
   },
 });
