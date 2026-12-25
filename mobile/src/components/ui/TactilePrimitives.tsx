@@ -20,6 +20,7 @@ import {
   Rocket,
   Shuffle,
   Sparkles,
+  Target,
   Timer,
   Volume2,
   Wand2,
@@ -480,7 +481,7 @@ export function SessionTopBar({
 }
 
 const RAW_EMOJI_PREFIX_RE =
-  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴•·\-─=]+/u;
+  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀•·\-─=]+/u;
 
 function stripLeadingDecor(raw: string): string {
   return raw.replace(RAW_EMOJI_PREFIX_RE, '').replace(/^[\s:]+/, '').trim();
@@ -563,6 +564,8 @@ export function ExamplesAccordion({
 
 type ParsedBlock =
   | { kind: 'step_header'; title: string; step: number; total: number }
+  | { kind: 'target_term'; eyebrow: string; terms: string[]; round?: string; isBoss?: boolean }
+  | { kind: 'boss_alert'; text: string }
   | { kind: 'meta_badges'; items: string[] }
   | { kind: 'field'; label: string; value: string; isSpoiler?: boolean; spoilerText?: string; isMono?: boolean }
   | { kind: 'challenge'; label: string; body: string }
@@ -614,6 +617,7 @@ function parseNativeSectionBlocks(
   const cleanTitle = stripLeadingDecor(rawTitle || '');
   const titleUpper = cleanTitle.toUpperCase();
   let stepHeader: { kind: 'step_header'; title: string; step: number; total: number } | null = null;
+  const targetTermBlocks: ParsedBlock[] = [];
 
   const titleStepMatch = cleanTitle.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s+OF\s+(\d+)\b/i);
   if (titleStepMatch) {
@@ -722,41 +726,113 @@ function parseNativeSectionBlocks(
       continue;
     }
 
-    if (upper.startsWith('TARGET TERM:')) {
-      const val = stripped.slice('TARGET TERM:'.length).trim();
-      val
-        .split('·')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .forEach((p) => metaBadges.push(p));
-      continue;
+    // Split multi-line paragraphs where a label like TARGET TERM / CONTEXT sits on its own line
+    const expandedLines = para
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const hasSplitLabel =
+      expandedLines.length > 1 &&
+      expandedLines.some((ln) => {
+        const u = stripLeadingDecor(ln).toUpperCase();
+        return (
+          u.startsWith('TARGET TERM:') ||
+          u.startsWith('BONUS TARGET TERM:') ||
+          /^TURN\s+\d+\s+TARGET TERM:/i.test(u) ||
+          u.startsWith('COMBINE TERMS:') ||
+          u.startsWith('CONTEXT:') ||
+          u.startsWith('CONTEXT SHIFT:') ||
+          u.startsWith('BOSS TERM:') ||
+          u.startsWith('CHALLENGE:')
+        );
+      });
+    const units = hasSplitLabel ? expandedLines : [para];
+
+    for (const unit of units) {
+      const uStripped = stripLeadingDecor(unit);
+      const uUpper = uStripped.toUpperCase();
+
+      const targetMatch = uStripped.match(/^(BONUS TARGET TERM|TURN\s+\d+\s+TARGET TERM|TARGET TERM|COMBINE TERMS)\s*:\s*(.+)$/i);
+      if (targetMatch) {
+        flushGrammar();
+        const eyebrowRaw = targetMatch[1].toUpperCase();
+        const rest = targetMatch[2].trim();
+        const isBoss = /\bBOSS\b/i.test(rest);
+        const roundMatch = rest.match(/ROUND\s+\d+\s*\/\s*\d+/i);
+        const round = roundMatch ? roundMatch[0].toUpperCase().replace(/\s+/g, ' ') : undefined;
+        const cleanedTermText = rest
+          .replace(/ROUND\s+\d+\s*\/\s*\d+/gi, '')
+          .replace(/[⚔️🛡️]*\s*\bBOSS\b/gi, '')
+          .replace(/[•·]+/g, ' ')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        const terms = eyebrowRaw === 'COMBINE TERMS'
+          ? cleanedTermText.split(/\s*\+\s*|\s*,\s*/).map((t) => t.trim()).filter(Boolean)
+          : cleanedTermText ? [cleanedTermText] : [];
+        if (terms.length > 0) {
+          targetTermBlocks.push({
+            kind: 'target_term',
+            eyebrow: eyebrowRaw,
+            terms,
+            round,
+            isBoss,
+          });
+        }
+        continue;
+      }
+
+      if (uUpper.startsWith('BOSS TERM:')) {
+        flushGrammar();
+        blocks.push({ kind: 'boss_alert', text: cleanInlineEmoji(uStripped.slice('BOSS TERM:'.length).trim()) });
+        continue;
+      }
+
+      if (uUpper.startsWith('CONTEXT SHIFT:')) {
+        flushGrammar();
+        const body = uStripped.slice('CONTEXT SHIFT:'.length).trim();
+        blocks.push({ kind: 'context_shift', label: 'Context Shift', body: cleanInlineEmoji(body) });
+        continue;
+      }
+
+      if (uUpper.startsWith('CONTEXT:')) {
+        flushGrammar();
+        const body = uStripped.slice('CONTEXT:'.length).trim();
+        blocks.push({ kind: 'context_shift', label: 'Context', body: cleanInlineEmoji(body) });
+        continue;
+      }
+
+      if (uUpper.startsWith('RETRIEVAL-FIRST:')) {
+        flushGrammar();
+        const cleanedTip = cleanInlineEmoji(uStripped.replace(/👁️?/gu, '').replace(/\s{2,}/g, ' ').trim());
+        blocks.push({ kind: 'tip', text: cleanedTip });
+        continue;
+      }
+
+      if (uUpper.startsWith('CHALLENGE:') || uUpper === 'CHALLENGE') {
+        flushGrammar();
+        const body = uStripped.replace(/^CHALLENGE\s*:?\s*/i, '').trim();
+        blocks.push({ kind: 'challenge', label: 'Challenge', body: cleanInlineEmoji(body) });
+        continue;
+      }
+
+      if (hasSplitLabel) {
+        const cleanUnit = cleanInlineEmoji(uStripped.replace(/••••/g, '').trim());
+        if (cleanUnit) {
+          blocks.push({ kind: 'paragraph', text: cleanUnit });
+        }
+      }
     }
 
-    if (upper.startsWith('CONTEXT SHIFT:')) {
-      flushGrammar();
-      const body = stripped.slice('CONTEXT SHIFT:'.length).trim();
-      blocks.push({ kind: 'context_shift', label: 'Context Shift', body: cleanInlineEmoji(body) });
-      continue;
-    }
-
-    if (upper.startsWith('CONTEXT:')) {
-      flushGrammar();
-      const body = stripped.slice('CONTEXT:'.length).trim();
-      blocks.push({ kind: 'context_shift', label: 'Context', body: cleanInlineEmoji(body) });
-      continue;
-    }
-
-    if (upper.startsWith('RETRIEVAL-FIRST:')) {
-      flushGrammar();
-      const cleanedTip = cleanInlineEmoji(stripped.replace(/👁️?/gu, '').replace(/\s{2,}/g, ' ').trim());
-      blocks.push({ kind: 'tip', text: cleanedTip });
-      continue;
-    }
-
-    if (upper.startsWith('CHALLENGE:') || upper === 'CHALLENGE') {
-      flushGrammar();
-      const body = stripped.replace(/^CHALLENGE\s*:?\s*/i, '').trim();
-      blocks.push({ kind: 'challenge', label: 'Challenge', body: cleanInlineEmoji(body) });
+    if (
+      hasSplitLabel ||
+      /^(BONUS TARGET TERM|TURN\s+\d+\s+TARGET TERM|TARGET TERM|COMBINE TERMS)\s*:/i.test(stripped) ||
+      upper.startsWith('BOSS TERM:') ||
+      upper.startsWith('CONTEXT SHIFT:') ||
+      upper.startsWith('CONTEXT:') ||
+      upper.startsWith('RETRIEVAL-FIRST:') ||
+      upper.startsWith('CHALLENGE:') ||
+      upper === 'CHALLENGE'
+    ) {
       continue;
     }
 
@@ -831,6 +907,9 @@ function parseNativeSectionBlocks(
 
   if (metaBadges.length > 0) {
     blocks.unshift({ kind: 'meta_badges', items: metaBadges });
+  }
+  if (targetTermBlocks.length > 0) {
+    blocks.unshift(...targetTermBlocks);
   }
   if (stepHeader) {
     blocks.unshift(stepHeader);
@@ -1159,6 +1238,87 @@ export function StructuredContent({
                         );
                       })}
                     </View>
+                  </View>
+                );
+              }
+              if (blk.kind === 'target_term') {
+                const isBoss = Boolean(blk.isBoss);
+                const isCombined = blk.terms.length > 1;
+                const accent = isBoss ? palette.coral : palette.emerald;
+                const lip = isBoss ? palette.coralLip : palette.emeraldLip;
+                const soft = isBoss ? palette.coralSoft : palette.emeraldSoft;
+                const fg = isBoss ? palette.coralText : palette.emeraldText;
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.targetSpotlight,
+                      {
+                        backgroundColor: soft,
+                        borderColor: accent,
+                        borderBottomColor: lip,
+                      },
+                    ]}
+                  >
+                    <View style={styles.targetSpotlightTop}>
+                      <View style={styles.targetSpotlightLabelRow}>
+                        <View style={[styles.targetSpotlightIcon, { backgroundColor: accent }]}>
+                          {isBoss ? (
+                            <Flame size={14} color="#FFFFFF" strokeWidth={2.6} />
+                          ) : (
+                            <Target size={14} color="#FFFFFF" strokeWidth={2.6} />
+                          )}
+                        </View>
+                        <Text style={[styles.targetSpotlightEyebrow, { color: fg }]}>
+                          {blk.eyebrow}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {isBoss ? (
+                          <BadgePill label="BOSS" bg={palette.coral} fg="#FFFFFF" />
+                        ) : null}
+                        {blk.round ? (
+                          <BadgePill label={blk.round} bg={palette.surface} fg={palette.cobaltText} mono />
+                        ) : null}
+                      </View>
+                    </View>
+                    {isCombined ? (
+                      <View style={styles.targetCombinedWrap}>
+                        {blk.terms.map((t, ti) => (
+                          <View
+                            key={ti}
+                            style={[
+                              styles.targetCombinedChip,
+                              { backgroundColor: palette.surface, borderColor: accent },
+                            ]}
+                          >
+                            <Text style={[styles.targetCombinedText, { color: palette.textPrimary }]}>
+                              {t.toUpperCase()}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      <Text style={[styles.targetSpotlightWord, { color: palette.textPrimary }]}>
+                        {blk.terms[0].toUpperCase()}
+                      </Text>
+                    )}
+                  </View>
+                );
+              }
+              if (blk.kind === 'boss_alert') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.tipStrip,
+                      { backgroundColor: palette.coralSoft, borderColor: palette.coral },
+                    ]}
+                  >
+                    <Flame size={14} color={palette.coralText} strokeWidth={2.5} style={{ marginTop: 2 }} />
+                    <Text style={[styles.tipStripText, { color: palette.coralText }]}>
+                      {`BOSS TERM: ${blk.text}`}
+                    </Text>
                   </View>
                 );
               }
@@ -1495,6 +1655,62 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: RADIUS.pill,
+  },
+  targetSpotlight: {
+    borderWidth: 1.5,
+    borderBottomWidth: 3.5,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 4,
+    gap: SPACING.xs + 2,
+  },
+  targetSpotlightTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+    flexWrap: 'wrap',
+  },
+  targetSpotlightLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  targetSpotlightIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  targetSpotlightEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  targetSpotlightWord: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    lineHeight: 27,
+  },
+  targetCombinedWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginTop: 2,
+  },
+  targetCombinedChip: {
+    borderWidth: 1.5,
+    borderBottomWidth: 2.5,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  targetCombinedText: {
+    fontSize: 14.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
   tipStrip: {
     flexDirection: 'row',
