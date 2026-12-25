@@ -226,6 +226,13 @@ export interface GrammarBankEntry {
   formula: string;
 }
 
+export interface ReadingTopicsPayload {
+  custom: string[];
+  core: string[];
+  open_world: string[];
+  disabled: string[];
+}
+
 export interface StatsPayload {
   total: number;
   learning: number;
@@ -235,6 +242,7 @@ export interface StatsPayload {
   streak_best: number;
   custom_queue: string[];
   custom_topics: string[];
+  reading_topics?: ReadingTopicsPayload;
   grammar_bank: GrammarBankEntry[];
   telemetry_text: string;
   words: WordSummary[];

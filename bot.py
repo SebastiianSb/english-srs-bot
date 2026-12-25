@@ -50,7 +50,13 @@ from telegram.ext import (
     filters,
 )
 
-from ai_tutor import AITutor, CORE_NEW_TERM_CATEGORIES, STREET_RAW_CATEGORIES
+from ai_tutor import (
+    AITutor,
+    CORE_INTEREST_READING_TOPICS,
+    CORE_NEW_TERM_CATEGORIES,
+    OPEN_WORLD_READING_TOPICS,
+    STREET_RAW_CATEGORIES,
+)
 from charts import render_progress_chart
 from english_apis import (
     assess_pronunciation_azure,
@@ -1177,7 +1183,10 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
             "day_mode": sched["day_mode"],
             "holiday_name": sched["holiday_name"],
             "is_consolidation": sched["is_consolidation"],
+            "editable": bool(sched.get("editable", True)),
             "groups": sched["groups"],
+            "entries": sched.get("entries", []),
+            "modules": sched.get("modules", []),
         },
         "stats": {
             "total": int(stats.get("total", 0)),
@@ -1188,6 +1197,18 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
             "streak_best": int(stats.get("streak_best", 0)),
             "custom_queue": list(stats.get("custom_queue", [])),
             "custom_topics": list(stats.get("custom_topics", [])),
+            "reading_topics": {
+                "custom": list(stats.get("custom_topics", [])),
+                "core": [
+                    t for t in CORE_INTEREST_READING_TOPICS
+                    if t.lower() not in {d.lower() for d in srs.get_disabled_reading_topics()}
+                ],
+                "open_world": [
+                    t for t in OPEN_WORLD_READING_TOPICS
+                    if t.lower() not in {d.lower() for d in srs.get_disabled_reading_topics()}
+                ],
+                "disabled": list(srs.get_disabled_reading_topics()),
+            },
             "grammar_bank": [
                 {"name": str(g.get("name", "")), "formula": str(g.get("formula", ""))}
                 for g in stats.get("grammar_bank", [])
@@ -1415,6 +1436,29 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
             if new_len > prev_len:
                 added.append(item)
         result_note = f"Added topics: {', '.join(added)}" if added else "No new topics added."
+    elif action == "remove_topic":
+        raw_val = str(body.get("value", "")).strip()
+        source = str(body.get("source", "")).strip().lower()
+        if not raw_val:
+            raise ValueError("Provide a topic name to remove.")
+        if source == "custom" or any(t.strip().lower() == raw_val.lower() for t in srs.get_custom_topics()):
+            ok, removed = srs.remove_custom_topic(raw_val)
+            if ok:
+                await asyncio.to_thread(srs.flush_cloud)
+                result_note = f"Removed custom topic: {removed}"
+            else:
+                raise ValueError("Custom topic not found.")
+        else:
+            ok = srs.disable_reading_topic(raw_val)
+            await asyncio.to_thread(srs.flush_cloud)
+            result_note = f"Removed topic: {raw_val}" if ok else "Topic was already removed."
+    elif action == "restore_topic":
+        raw_val = str(body.get("value", "")).strip()
+        if not raw_val:
+            raise ValueError("Provide a topic name to restore.")
+        ok = srs.restore_reading_topic(raw_val)
+        await asyncio.to_thread(srs.flush_cloud)
+        result_note = f"Restored topic: {raw_val}" if ok else "Topic is already active."
     elif action == "grammar":
         raw_val = str(body.get("value", "")).strip()
         if not raw_val:
@@ -3594,6 +3638,7 @@ async def job_prewarm_reading(
             srs.get_last_reading_topic(),
             srs.get_recent_reading_terms(),
             srs.get_recent_reading_topics(),
+            srs.get_disabled_reading_topics(),
             silent=True,
         )
         formatted_html = str(reading_data.get("formatted_html") or "").strip()
@@ -3679,6 +3724,7 @@ async def job_daily_reading(
                 recent_topic,
                 recent_terms,
                 recent_topics,
+                srs.get_disabled_reading_topics(),
                 silent=silent,
             )
         formatted_html = str(reading_data.get("formatted_html") or "").strip()

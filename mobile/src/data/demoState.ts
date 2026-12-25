@@ -303,6 +303,20 @@ export const DEMO_STATE: DesktopState = {
     streak_best: 19,
     custom_queue: ['cut corners', 'silver lining', 'play it by ear', 'pull strings'],
     custom_topics: ['Formula 1 Aerodynamics', 'Cognitive Biases in Investing'],
+    reading_topics: {
+      custom: ['Formula 1 Aerodynamics', 'Cognitive Biases in Investing'],
+      core: [
+        'Modern Software Architecture, Distributed Systems & Cloud Engineering',
+        'UEFA Champions League: Iconic Matches, Tactics & Elite European Football',
+        'Weightlifting, Hypertrophy Science, Biomechanics & High-Performance Fitness',
+      ],
+      open_world: [
+        'Unsolved Historical Mysteries & Surprising Archaeological Discoveries',
+        'Space Exploration, Exoplanets, Black Holes & Mind-Bending Astronomy',
+        'World Street Food, Culinary Origins & The Hidden Stories Behind Famous Dishes',
+      ],
+      disabled: [],
+    },
     grammar_bank: [
       { name: 'Negative Inversion', formula: 'Not only + aux + S + V' },
       { name: 'Mixed Conditional', formula: 'If + had + V3, would + V now' },

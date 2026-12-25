@@ -1112,6 +1112,43 @@ class SRSManager:
         return False, ""
 
     @_synchronized
+    def get_disabled_reading_topics(self) -> list[str]:
+        raw = self.data.get("disabled_reading_topics")
+        if not isinstance(raw, list):
+            return []
+        return [str(x).strip() for x in raw if str(x).strip()]
+
+    @_synchronized
+    def disable_reading_topic(self, topic: str) -> bool:
+        clean = str(topic or "").strip()
+        if not clean:
+            return False
+        cur = self.get_disabled_reading_topics()
+        if clean.lower() not in {t.lower() for t in cur}:
+            cur.append(clean)
+            self.data["disabled_reading_topics"] = cur
+            feed = self._ensure_desktop_feed()
+            feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+            self.save()
+            return True
+        return False
+
+    @_synchronized
+    def restore_reading_topic(self, topic: str) -> bool:
+        clean = str(topic or "").strip().lower()
+        if not clean:
+            return False
+        cur = self.get_disabled_reading_topics()
+        nxt = [t for t in cur if t.lower() != clean]
+        if len(nxt) != len(cur):
+            self.data["disabled_reading_topics"] = nxt
+            feed = self._ensure_desktop_feed()
+            feed["state_version"] = int(feed.get("state_version", 0) or 0) + 1
+            self.save()
+            return True
+        return False
+
+    @_synchronized
     def get_schedule_entries(self) -> list[dict[str, Any]]:
         raw = self.data.get("schedule_entries")
         if not isinstance(raw, list):

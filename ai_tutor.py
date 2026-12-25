@@ -2983,6 +2983,7 @@ Rules:
         recent_topic: str = "",
         recent_terms: list[str] | None = None,
         recent_topics: list[str] | None = None,
+        disabled_topics: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Genera una lectura larga (500-600 palabras) con variedad real y anti-repetición de 15 temas:
@@ -3010,9 +3011,10 @@ Rules:
                         seen.add(cx.lower())
                 return out
 
+            disabled_set = {str(x).strip().lower() for x in (disabled_topics or []) if str(x).strip()}
             user_topics = _dedup(list(custom_topics_bank or []))
-            core_topics = _dedup(list(CORE_INTEREST_READING_TOPICS))
-            world_topics = _dedup(list(OPEN_WORLD_READING_TOPICS))
+            core_topics = [t for t in _dedup(list(CORE_INTEREST_READING_TOPICS)) if t.lower() not in disabled_set]
+            world_topics = [t for t in _dedup(list(OPEN_WORLD_READING_TOPICS)) if t.lower() not in disabled_set]
 
             user_fresh = [t for t in user_topics if t.lower() not in recent_avoid_set]
             core_fresh = [t for t in core_topics if t.lower() not in recent_avoid_set]

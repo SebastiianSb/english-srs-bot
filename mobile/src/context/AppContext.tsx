@@ -582,10 +582,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (val) {
             setState((prev) => ({
               ...prev,
-              stats: { ...prev.stats, custom_topics: [...prev.stats.custom_topics, val] },
+              stats: {
+                ...prev.stats,
+                custom_topics: [...prev.stats.custom_topics, val],
+                reading_topics: prev.stats.reading_topics
+                  ? { ...prev.stats.reading_topics, custom: [...prev.stats.reading_topics.custom, val] }
+                  : undefined,
+              },
             }));
             showToast(`Added topic "${val}" (Demo).`, 'success');
           }
+          return state;
+        }
+        if (action === 'remove_topic') {
+          const val = String(body.value ?? '').trim();
+          setState((prev) => {
+            const rt = prev.stats.reading_topics;
+            return {
+              ...prev,
+              stats: {
+                ...prev.stats,
+                custom_topics: prev.stats.custom_topics.filter((t) => t.toLowerCase() !== val.toLowerCase()),
+                reading_topics: rt
+                  ? {
+                      custom: rt.custom.filter((t) => t.toLowerCase() !== val.toLowerCase()),
+                      core: rt.core.filter((t) => t.toLowerCase() !== val.toLowerCase()),
+                      open_world: rt.open_world.filter((t) => t.toLowerCase() !== val.toLowerCase()),
+                      disabled:
+                        rt.custom.some((t) => t.toLowerCase() === val.toLowerCase()) ||
+                        rt.disabled.some((t) => t.toLowerCase() === val.toLowerCase())
+                          ? rt.disabled
+                          : [...rt.disabled, val],
+                    }
+                  : undefined,
+              },
+            };
+          });
+          showToast(`Removed topic "${val}" (Demo).`, 'info');
+          return state;
+        }
+        if (action === 'restore_topic') {
+          const val = String(body.value ?? '').trim();
+          setState((prev) => {
+            const rt = prev.stats.reading_topics;
+            return {
+              ...prev,
+              stats: {
+                ...prev.stats,
+                reading_topics: rt
+                  ? {
+                      ...rt,
+                      open_world: rt.open_world.includes(val) ? rt.open_world : [...rt.open_world, val],
+                      disabled: rt.disabled.filter((t) => t.toLowerCase() !== val.toLowerCase()),
+                    }
+                  : undefined,
+              },
+            };
+          });
+          showToast(`Restored topic "${val}" (Demo).`, 'success');
           return state;
         }
         if (action === 'schedule_add' || action === 'schedule_update' || action === 'schedule_delete' || action === 'schedule_reset') {

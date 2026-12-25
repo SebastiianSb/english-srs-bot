@@ -1,4 +1,5 @@
 import {
+  CheckCircle2,
   ChevronRight,
   Clock,
   Flame,
@@ -86,6 +87,7 @@ export function TodayScreen() {
     refreshWidget,
     startModule,
     openModal,
+    setActiveTab,
   } = useApp();
 
   const activeGroups = state.schedule_data.groups.filter((g) => g.active_today);
@@ -180,100 +182,198 @@ export function TodayScreen() {
         </View>
       </View>
 
-      {/* Hero Action Card: Active Session OR Next Scheduled Session */}
-      {activeSession ? (
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: palette.cobalt, borderBottomColor: palette.cobaltLip },
-          ]}
-        >
-          <View style={styles.heroTopRow}>
-            <BadgePill label="ACTIVE SESSION" bg="rgba(255,255,255,0.2)" fg="#FFFFFF" />
-            <Text style={styles.heroStep}>
-              Step {activeSession.step} / {activeSession.total_steps}
-            </Text>
-          </View>
-          <Text style={styles.heroTitle}>{activeSession.session_title}</Text>
-          <Text numberOfLines={2} style={styles.heroSub}>
-            {activeSession.target_terms.length
+      {/* Stacked Pending Blue Cards OR All Caught Up */}
+      {(() => {
+        const pendingCards: {
+          key: string;
+          eyebrow: string;
+          title: string;
+          badge: string;
+          subtitle?: string;
+          progress?: number;
+          cta: string;
+          loading?: boolean;
+          onPress: () => void;
+        }[] = [];
+
+        if (activeSession) {
+          pendingCards.push({
+            key: 'active-session',
+            eyebrow: 'ACTIVE SESSION',
+            title: activeSession.session_title,
+            badge: `Step ${activeSession.step}/${activeSession.total_steps}`,
+            subtitle: activeSession.target_terms.length
               ? `Target: ${activeSession.target_terms.join(', ')}`
-              : 'Pick up right where you left off.'}
-          </Text>
-          <View style={{ marginTop: SPACING.md, marginBottom: SPACING.lg }}>
-            <ProgressBar
-              progress={activeSession.step / Math.max(1, activeSession.total_steps)}
-              palette={palette}
-              color="#FFFFFF"
-              height={11}
-            />
-          </View>
-          <TactileButton
-            title="Continue Session"
-            variant="success"
-            fullWidth
-            palette={palette}
-            icon={<Play size={16} color="#FFFFFF" fill="#FFFFFF" />}
-            onPress={() => openModal({ type: 'session' })}
-          />
-        </View>
-      ) : (
-        <View
-          style={[
-            styles.compactHeroCard,
-            { backgroundColor: palette.cobalt, borderBottomColor: palette.cobaltLip },
-          ]}
-        >
-          <View style={styles.compactHeroTop}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.compactHeroLabel}>
-                {hasDueReviews
-                  ? 'DUE FOR REVIEW'
-                  : nextScheduled?.isTomorrow
-                    ? `ALL DONE TODAY · NEXT TOMORROW`
-                    : 'UP NEXT · SCHEDULED'}
+              : 'Pick up right where you left off.',
+            progress: activeSession.step / Math.max(1, activeSession.total_steps),
+            cta: 'Continue Session',
+            onPress: () => openModal({ type: 'session' }),
+          });
+        }
+
+        if (state.vocab_quiz && !state.vocab_quiz.finished && state.vocab_quiz.current_index < state.vocab_quiz.total) {
+          pendingCards.push({
+            key: 'pending-vquiz',
+            eyebrow: 'QUIZ PENDING',
+            title: state.vocab_quiz.title || 'Contextual Recall Quiz',
+            badge: `Q ${state.vocab_quiz.current_index + 1}/${state.vocab_quiz.total}`,
+            subtitle: `Score so far: ${state.vocab_quiz.score} correct`,
+            progress: state.vocab_quiz.current_index / Math.max(1, state.vocab_quiz.total),
+            cta: 'Resume Quiz',
+            onPress: () => openModal({ type: 'vquiz' }),
+          });
+        }
+
+        if (state.flash_session && !state.flash_session.finished && state.flash_session.current_index < state.flash_session.total) {
+          pendingCards.push({
+            key: 'pending-flash',
+            eyebrow: 'FLASHCARDS PENDING',
+            title: 'Lightning Flashcards',
+            badge: `${state.flash_session.current_index + 1}/${state.flash_session.total}`,
+            subtitle: 'Tap to rate your queued recall cards.',
+            progress: state.flash_session.current_index / Math.max(1, state.flash_session.total),
+            cta: 'Resume Flashcards',
+            onPress: () => openModal({ type: 'flash' }),
+          });
+        }
+
+        if (state.reading_quiz && !state.reading_quiz.finished && state.reading_quiz.current_index < state.reading_quiz.total) {
+          pendingCards.push({
+            key: 'pending-rquiz',
+            eyebrow: 'READING QUIZ PENDING',
+            title: state.reading?.title || 'Context Reading Quiz',
+            badge: `Q ${state.reading_quiz.current_index + 1}/${state.reading_quiz.total}`,
+            subtitle: 'Finish your reading comprehension check.',
+            progress: state.reading_quiz.current_index / Math.max(1, state.reading_quiz.total),
+            cta: 'Open Reading',
+            onPress: () => setActiveTab('read'),
+          });
+        }
+
+        if (hasDueReviews && activeSession?.session_type !== 'nightly_review') {
+          pendingCards.push({
+            key: 'due-review',
+            eyebrow: 'DUE FOR REVIEW',
+            title: 'Spaced Review',
+            badge: `${state.due_today} due`,
+            subtitle: 'Prioritized FSRS terms waiting for active recall.',
+            cta: 'Start Review',
+            loading: busyAction === 'start:review',
+            onPress: () => void startModule('review'),
+          });
+        }
+
+        if (pendingCards.length === 0) {
+          return (
+            <View
+              style={[
+                styles.compactHeroCard,
+                { backgroundColor: palette.emeraldSoft, borderColor: palette.emerald, borderBottomColor: palette.emeraldLip, borderWidth: 1.5 },
+              ]}
+            >
+              <View style={styles.compactHeroTop}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                  <View style={[styles.caughtUpIcon, { backgroundColor: palette.emerald }]}>
+                    <CheckCircle2 size={20} color="#FFFFFF" strokeWidth={2.6} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.caughtUpEyebrow, { color: palette.emeraldText }]}>
+                      ALL CAUGHT UP · AL DÍA
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.caughtUpTitle, { color: palette.textPrimary }]}>
+                      Nothing pending right now
+                    </Text>
+                  </View>
+                </View>
+                <BadgePill label={scheduledTimeClean} bg={palette.surface} fg={palette.emeraldText} mono />
+              </View>
+              <Text style={[styles.caughtUpNote, { color: palette.textSecondary }]}>
+                {nextScheduled?.isTomorrow
+                  ? `Next session is ${heroMod?.title ?? 'Spaced Review'} tomorrow at ${scheduledTimeClean}. Want to jump ahead?`
+                  : `Next scheduled: ${heroMod?.title ?? 'Spaced Review'} at ${scheduledTimeClean}. Want to start early?`}
               </Text>
-              <Text numberOfLines={1} style={styles.compactHeroTitle}>
-                {heroMod?.title ?? 'Spaced Review'}
-              </Text>
+              <View style={styles.compactHeroActions}>
+                <TactileButton
+                  title="Start Anyway"
+                  variant="success"
+                  compact
+                  loading={busyAction === `start:${heroCommand ?? 'review'}`}
+                  palette={palette}
+                  style={{ flex: 1 }}
+                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
+                  onPress={() => void startModule(heroCommand ?? 'review')}
+                />
+                <TactileButton
+                  title="View History"
+                  variant="secondary"
+                  compact
+                  palette={palette}
+                  style={{ flex: 1 }}
+                  icon={<History size={14} color={palette.textPrimary} strokeWidth={2.5} />}
+                  onPress={() => openModal({ type: 'history' })}
+                />
+              </View>
             </View>
-            <BadgePill
-              label={hasDueReviews ? `${state.due_today} due` : scheduledTimeClean}
-              bg="rgba(255,255,255,0.2)"
-              fg="#FFFFFF"
-              mono
-            />
+          );
+        }
+
+        return (
+          <View style={{ gap: SPACING.sm }}>
+            <View style={styles.pendingHeaderRow}>
+              <Text style={[styles.pendingHeaderLabel, { color: palette.textMuted }]}>
+                PENDING ({pendingCards.length})
+              </Text>
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  openModal({ type: 'history' });
+                }}
+                style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+              >
+                <History size={13} color={palette.textSecondary} strokeWidth={2.4} />
+                <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>History</Text>
+              </Pressable>
+            </View>
+            {pendingCards.map((card) => (
+              <View
+                key={card.key}
+                style={[
+                  styles.compactHeroCard,
+                  { backgroundColor: palette.cobalt, borderBottomColor: palette.cobaltLip },
+                ]}
+              >
+                <View style={styles.compactHeroTop}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.compactHeroLabel}>{card.eyebrow}</Text>
+                    <Text numberOfLines={1} style={styles.compactHeroTitle}>
+                      {card.title}
+                    </Text>
+                  </View>
+                  <BadgePill label={card.badge} bg="rgba(255,255,255,0.2)" fg="#FFFFFF" mono />
+                </View>
+                {card.subtitle ? (
+                  <Text numberOfLines={1} style={styles.compactHeroNote}>
+                    {card.subtitle}
+                  </Text>
+                ) : null}
+                {typeof card.progress === 'number' ? (
+                  <ProgressBar progress={card.progress} palette={palette} color="#FFFFFF" height={8} />
+                ) : null}
+                <TactileButton
+                  title={card.cta}
+                  variant="success"
+                  compact
+                  fullWidth
+                  loading={card.loading}
+                  palette={palette}
+                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
+                  onPress={card.onPress}
+                />
+              </View>
+            ))}
           </View>
-          {!hasDueReviews ? (
-            <Text style={styles.compactHeroNote}>
-              {nextScheduled?.isTomorrow
-                ? `Scheduled for tomorrow at ${scheduledTimeClean} — want to start it early?`
-                : `Scheduled for ${scheduledTimeClean} — want to start it now anyway?`}
-            </Text>
-          ) : null}
-          <View style={styles.compactHeroActions}>
-            <TactileButton
-              title={hasDueReviews ? 'Start Review' : 'Start Anyway'}
-              variant="success"
-              compact
-              loading={busyAction === `start:${heroCommand ?? 'review'}`}
-              palette={palette}
-              style={{ flex: 1 }}
-              icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
-              onPress={() => void startModule(heroCommand ?? 'review')}
-            />
-            <TactileButton
-              title="View History"
-              variant="secondary"
-              compact
-              palette={palette}
-              style={{ flex: 1 }}
-              icon={<History size={14} color={palette.textPrimary} strokeWidth={2.5} />}
-              onPress={() => openModal({ type: 'history' })}
-            />
-          </View>
-        </View>
-      )}
+        );
+      })()}
 
       {/* Rescue Card (/widget) */}
       <TactileCard palette={palette}>
@@ -500,6 +600,51 @@ const styles = StyleSheet.create({
   compactHeroActions: {
     flexDirection: 'row',
     gap: SPACING.sm,
+  },
+  pendingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  pendingHeaderLabel: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  historyPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  historyPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  caughtUpIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  caughtUpEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  caughtUpTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  caughtUpNote: {
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   heroTopRow: {
     flexDirection: 'row',

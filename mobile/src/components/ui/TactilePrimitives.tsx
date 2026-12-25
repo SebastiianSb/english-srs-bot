@@ -562,10 +562,12 @@ export function ExamplesAccordion({
 }
 
 type ParsedBlock =
+  | { kind: 'step_header'; title: string; step: number; total: number }
   | { kind: 'meta_badges'; items: string[] }
   | { kind: 'field'; label: string; value: string; isSpoiler?: boolean; spoilerText?: string; isMono?: boolean }
   | { kind: 'challenge'; label: string; body: string }
   | { kind: 'context_shift'; label: string; body: string }
+  | { kind: 'tip'; text: string }
   | { kind: 'grammar'; label: string; lines: string[] }
   | { kind: 'examples'; label: string; lines: string[] }
   | { kind: 'paragraph'; text: string };
@@ -611,6 +613,17 @@ function parseNativeSectionBlocks(
   const blocks: ParsedBlock[] = [];
   const cleanTitle = stripLeadingDecor(rawTitle || '');
   const titleUpper = cleanTitle.toUpperCase();
+  let stepHeader: { kind: 'step_header'; title: string; step: number; total: number } | null = null;
+
+  const titleStepMatch = cleanTitle.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s+OF\s+(\d+)\b/i);
+  if (titleStepMatch) {
+    stepHeader = {
+      kind: 'step_header',
+      title: titleStepMatch[1].replace(/\[[●○\s]+\]/g, '').trim() || 'Practice Step',
+      step: parseInt(titleStepMatch[2], 10),
+      total: parseInt(titleStepMatch[3], 10),
+    };
+  }
 
   // Standalone EXAMPLES (N) section
   if (/^EXAMPLES\s*(\(\d+\))?/i.test(titleUpper)) {
@@ -692,6 +705,17 @@ function parseNativeSectionBlocks(
       flushExamples();
     }
 
+    const bodyStepMatch = stripped.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s+OF\s+(\d+)\b/i);
+    if (bodyStepMatch) {
+      stepHeader = {
+        kind: 'step_header',
+        title: bodyStepMatch[1].replace(/\[[●○\s]+\]/g, '').trim() || 'Practice Step',
+        step: parseInt(bodyStepMatch[2], 10),
+        total: parseInt(bodyStepMatch[3], 10),
+      };
+      continue;
+    }
+
     if (upper.startsWith('PRACTICE —') || upper.startsWith('PRACTICE -') || upper.startsWith('STEP ')) {
       const cleanStep = stripped.replace(/\s*\[[●○\s]+\]\s*/g, '').trim();
       if (cleanStep) metaBadges.push(cleanStep);
@@ -712,6 +736,20 @@ function parseNativeSectionBlocks(
       flushGrammar();
       const body = stripped.slice('CONTEXT SHIFT:'.length).trim();
       blocks.push({ kind: 'context_shift', label: 'Context Shift', body: cleanInlineEmoji(body) });
+      continue;
+    }
+
+    if (upper.startsWith('CONTEXT:')) {
+      flushGrammar();
+      const body = stripped.slice('CONTEXT:'.length).trim();
+      blocks.push({ kind: 'context_shift', label: 'Context', body: cleanInlineEmoji(body) });
+      continue;
+    }
+
+    if (upper.startsWith('RETRIEVAL-FIRST:')) {
+      flushGrammar();
+      const cleanedTip = cleanInlineEmoji(stripped.replace(/👁️?/gu, '').replace(/\s{2,}/g, ' ').trim());
+      blocks.push({ kind: 'tip', text: cleanedTip });
       continue;
     }
 
@@ -793,6 +831,9 @@ function parseNativeSectionBlocks(
 
   if (metaBadges.length > 0) {
     blocks.unshift({ kind: 'meta_badges', items: metaBadges });
+  }
+  if (stepHeader) {
+    blocks.unshift(stepHeader);
   }
 
   return { blocks, consumedSpoilerIdxs: consumed };
@@ -1064,7 +1105,8 @@ export function StructuredContent({
         const hasTitleBadge =
           rawCleanTitle &&
           !/^EXAMPLES\s*(\(\d+\))?/i.test(upperTitle) &&
-          !upperTitle.includes('GRAMMAR');
+          !upperTitle.includes('GRAMMAR') &&
+          !/[—\-–]\s*STEP\s+\d+\s+OF\s+\d+/i.test(rawCleanTitle);
 
         return (
           <View key={`${sec.title}-${i}`} style={{ gap: SPACING.sm }}>
@@ -1075,6 +1117,67 @@ export function StructuredContent({
             ) : null}
 
             {blocks.map((blk, bi) => {
+              if (blk.kind === 'step_header') {
+                const dotsCount = Math.min(10, Math.max(1, blk.total));
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.stepHeaderStrip,
+                      {
+                        backgroundColor: palette.cobaltSoft,
+                        borderColor: palette.cobalt,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.stepHeaderEyebrow, { color: palette.cobaltText }]}>
+                        {`STEP ${blk.step} OF ${blk.total}`}
+                      </Text>
+                      <Text numberOfLines={2} style={[styles.stepHeaderTitle, { color: palette.textPrimary }]}>
+                        {blk.title
+                          .toLowerCase()
+                          .replace(/\b\w/g, (c) => c.toUpperCase())}
+                      </Text>
+                    </View>
+                    <View style={styles.stepDotsRow}>
+                      {Array.from({ length: dotsCount }).map((_, di) => {
+                        const done = di < blk.step - 1;
+                        const active = di === blk.step - 1;
+                        return (
+                          <View
+                            key={di}
+                            style={[
+                              styles.stepDot,
+                              active
+                                ? { width: 16, backgroundColor: palette.cobalt }
+                                : done
+                                  ? { backgroundColor: palette.emerald }
+                                  : { backgroundColor: palette.surface, borderWidth: 1.5, borderColor: palette.borderLip },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
+                  </View>
+                );
+              }
+              if (blk.kind === 'tip') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.tipStrip,
+                      { backgroundColor: palette.amberSoft, borderColor: palette.amber },
+                    ]}
+                  >
+                    <Eye size={14} color={palette.amberText} strokeWidth={2.5} style={{ marginTop: 2 }} />
+                    <Text style={[styles.tipStripText, { color: palette.amberText }]}>
+                      {blk.text}
+                    </Text>
+                  </View>
+                );
+              }
               if (blk.kind === 'meta_badges') {
                 return (
                   <View key={bi} style={styles.metaBadgesWrap}>
@@ -1360,6 +1463,53 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
     marginBottom: 2,
+  },
+  stepHeaderStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    borderWidth: 1.5,
+    borderBottomWidth: 3,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+  },
+  stepHeaderEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    fontFamily: MONO_FONT,
+  },
+  stepHeaderTitle: {
+    fontSize: 14.5,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+  },
+  stepDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  stepDot: {
+    width: 8,
+    height: 8,
+    borderRadius: RADIUS.pill,
+  },
+  tipStrip: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.sm + 3,
+    paddingVertical: SPACING.sm,
+  },
+  tipStripText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17.5,
+    fontWeight: '700',
   },
   fieldRow: {
     borderRadius: RADIUS.md,

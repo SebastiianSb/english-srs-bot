@@ -1,6 +1,7 @@
-import { ChevronRight, Plus, Search, Sparkles } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, ChevronUp, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,6 +30,8 @@ export function BankScreen() {
   const [query, setQuery] = useState('');
   const [newWord, setNewWord] = useState('');
   const [newTopic, setNewTopic] = useState('');
+  const [topicQuery, setTopicQuery] = useState('');
+  const [removedTopicsOpen, setRemovedTopicsOpen] = useState(false);
   const [grammarInput, setGrammarInput] = useState('');
 
   const filteredWords = useMemo(() => {
@@ -58,6 +61,37 @@ export function BankScreen() {
     await runAction({ action: 'add_topic', value: clean });
     setNewTopic('');
   };
+
+  const handleRemoveTopic = (topic: string, source: 'custom' | 'core' | 'open_world') => {
+    Alert.alert(
+      'Remove Topic',
+      source === 'custom'
+        ? `Delete custom topic "${topic}"?`
+        : `Hide default topic "${topic}" from future /read & /listen? (You can restore it anytime.)`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            void runAction({ action: 'remove_topic', value: topic, source });
+          },
+        },
+      ],
+    );
+  };
+
+  const readingTopics = state.stats.reading_topics ?? {
+    custom: state.stats.custom_topics,
+    core: [],
+    open_world: [],
+    disabled: [],
+  };
+  const totalActiveTopics =
+    readingTopics.custom.length + readingTopics.core.length + readingTopics.open_world.length;
+  const topicQ = topicQuery.trim().toLowerCase();
+  const filterTopics = (list: string[]) =>
+    topicQ ? list.filter((t) => t.toLowerCase().includes(topicQ)) : list;
 
   const handleStudyGrammar = async () => {
     const clean = grammarInput.trim();
@@ -92,7 +126,7 @@ export function BankScreen() {
             { id: 'words', label: `Words (${state.stats.total})` },
             { id: 'queue', label: `Queue (${state.stats.custom_queue.length})` },
             { id: 'grammar', label: 'Grammar' },
-            { id: 'topics', label: 'Topics' },
+            { id: 'topics', label: `Topics (${totalActiveTopics})` },
           ] as { id: BankSection; label: string }[]
         ).map((tab) => {
           const active = section === tab.id;
@@ -341,7 +375,7 @@ export function BankScreen() {
           <TactileCard palette={palette} accentColor={palette.emerald} lipColor={palette.emeraldLip}>
             <Text style={[styles.cardHead, { color: palette.textPrimary }]}>Add Reading Topics (/topic)</Text>
             <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-              Add custom subjects for future /read and /listen deep-dive articles.
+              Add custom subjects or manage every built-in topic used by /read and /listen.
             </Text>
             <View style={styles.addRow}>
               <TextInput
@@ -363,20 +397,124 @@ export function BankScreen() {
             </View>
           </TactileCard>
 
-          <View style={{ gap: SPACING.sm }}>
-            {state.stats.custom_topics.map((t, i) => (
-              <TactileCard key={`${t}-${i}`} palette={palette} padding={SPACING.md}>
-                <Text style={[styles.queueText, { color: palette.textPrimary }]}>{t}</Text>
-              </TactileCard>
-            ))}
-            {state.stats.custom_topics.length === 0 ? (
-              <TactileCard palette={palette}>
-                <Text style={[styles.emptyMsg, { color: palette.textMuted }]}>
-                  No custom topics added yet.
-                </Text>
-              </TactileCard>
-            ) : null}
+          <View style={[styles.searchBox, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Search size={18} color={palette.textMuted} strokeWidth={2.4} />
+            <TextInput
+              value={topicQuery}
+              onChangeText={setTopicQuery}
+              placeholder={`Search ${totalActiveTopics} topics...`}
+              placeholderTextColor={palette.textMuted}
+              style={[styles.searchInput, { color: palette.textPrimary }]}
+            />
           </View>
+
+          {(
+            [
+              {
+                key: 'custom' as const,
+                title: 'YOUR CUSTOM TOPICS',
+                items: filterTopics(readingTopics.custom),
+                bg: palette.emeraldSoft,
+                fg: palette.emeraldText,
+                accent: palette.emerald,
+              },
+              {
+                key: 'core' as const,
+                title: 'CORE INTEREST TOPICS',
+                items: filterTopics(readingTopics.core),
+                bg: palette.cobaltSoft,
+                fg: palette.cobaltText,
+                accent: palette.cobalt,
+              },
+              {
+                key: 'open_world' as const,
+                title: 'OPEN WORLD DISCOVERY',
+                items: filterTopics(readingTopics.open_world),
+                bg: palette.violetSoft,
+                fg: palette.violetText,
+                accent: palette.violet,
+              },
+            ]
+          ).map((grp) => (
+            <View key={grp.key} style={{ gap: SPACING.xs + 2 }}>
+              <View style={styles.topicGroupHead}>
+                <Text style={[styles.topicGroupTitle, { color: grp.fg }]}>{grp.title}</Text>
+                <BadgePill label={String(grp.items.length)} bg={grp.bg} fg={grp.fg} mono />
+              </View>
+              {grp.items.length === 0 ? (
+                <TactileCard palette={palette} padding={SPACING.md}>
+                  <Text style={[styles.emptyMsg, { color: palette.textMuted }]}>
+                    {topicQ
+                      ? 'No matching topics.'
+                      : grp.key === 'custom'
+                        ? 'No custom topics yet — add one above.'
+                        : 'No active topics in this group.'}
+                  </Text>
+                </TactileCard>
+              ) : (
+                grp.items.map((t, i) => (
+                  <TactileCard key={`${grp.key}-${t}-${i}`} palette={palette} padding={SPACING.md} accentColor={grp.accent}>
+                    <View style={styles.topicRow}>
+                      <Text style={[styles.topicText, { color: palette.textPrimary }]}>{t}</Text>
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          handleRemoveTopic(t, grp.key);
+                        }}
+                        hitSlop={8}
+                        style={[styles.topicDeleteBtn, { backgroundColor: palette.coralSoft, borderColor: palette.coral }]}
+                      >
+                        <Trash2 size={14} color={palette.coralText} strokeWidth={2.5} />
+                      </Pressable>
+                    </View>
+                  </TactileCard>
+                ))
+              )}
+            </View>
+          ))}
+
+          {readingTopics.disabled.length > 0 ? (
+            <TactileCard palette={palette} padding={SPACING.md}>
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  setRemovedTopicsOpen((v) => !v);
+                }}
+                style={styles.topicRow}
+              >
+                <Text style={[styles.topicGroupTitle, { color: palette.textSecondary, flex: 1 }]}>
+                  {`REMOVED DEFAULT TOPICS (${readingTopics.disabled.length})`}
+                </Text>
+                {removedTopicsOpen ? (
+                  <ChevronUp size={18} color={palette.textSecondary} strokeWidth={2.5} />
+                ) : (
+                  <ChevronDown size={18} color={palette.textSecondary} strokeWidth={2.5} />
+                )}
+              </Pressable>
+              {removedTopicsOpen ? (
+                <View style={{ gap: SPACING.xs + 2, marginTop: SPACING.sm }}>
+                  {readingTopics.disabled.map((t, i) => (
+                    <View
+                      key={`dis-${t}-${i}`}
+                      style={[styles.removedTopicItem, { borderTopColor: palette.border }]}
+                    >
+                      <Text style={[styles.removedTopicText, { color: palette.textMuted }]}>{t}</Text>
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          void runAction({ action: 'restore_topic', value: t });
+                        }}
+                        style={[styles.restoreBtn, { backgroundColor: palette.cobaltSoft, borderColor: palette.cobalt }]}
+                      >
+                        <RotateCcw size={13} color={palette.cobaltText} strokeWidth={2.5} />
+                        <Text style={[styles.restoreBtnText, { color: palette.cobaltText }]}>Restore</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </TactileCard>
+          ) : null}
         </View>
       ) : null}
     </ScrollView>
@@ -532,5 +670,61 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: MONO_FONT,
     marginTop: 3,
+  },
+  topicGroupHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    marginTop: 4,
+  },
+  topicGroupTitle: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  topicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  topicText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '700',
+  },
+  topicDeleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: RADIUS.md,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removedTopicItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    borderTopWidth: 1,
+    paddingTop: SPACING.sm,
+  },
+  removedTopicText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  restoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  restoreBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
   },
 });
