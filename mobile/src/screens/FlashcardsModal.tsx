@@ -60,7 +60,6 @@ function RichExampleText({
                 fontWeight: '900',
                 fontStyle: 'normal',
                 color: palette.emeraldText,
-                backgroundColor: palette.emeraldSoft,
               }}
             >
               {clean}
@@ -110,6 +109,14 @@ export function FlashcardsModal() {
   const backRotate = flipAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['180deg', '360deg'],
+  });
+  const frontOpacity = flipAnim.interpolate({
+    inputRange: [0, 0.45, 0.5, 1],
+    outputRange: [1, 1, 0, 0],
+  });
+  const backOpacity = flipAnim.interpolate({
+    inputRange: [0, 0.5, 0.55, 1],
+    outputRange: [0, 0, 1, 1],
   });
 
   const rate = async (rating: 1 | 2 | 3 | 4) => {
@@ -241,6 +248,8 @@ export function FlashcardsModal() {
                 backgroundColor: palette.surface,
                 borderColor: palette.border,
                 borderBottomColor: palette.borderLip,
+                opacity: frontOpacity,
+                zIndex: flipped ? 1 : 2,
                 transform: [{ perspective: 1200 }, { rotateY: frontRotate }],
               },
             ]}
@@ -286,7 +295,7 @@ export function FlashcardsModal() {
             </Pressable>
           </Animated.View>
 
-          {/* Back Face */}
+          {/* Back Face — keep overflow: 'hidden' off the rotating Animated.View to avoid Fabric flip clipping */}
           <Animated.View
             pointerEvents={flipped ? 'auto' : 'none'}
             style={[
@@ -297,11 +306,13 @@ export function FlashcardsModal() {
                 borderBottomColor: palette.cobalt,
                 borderBottomWidth: 5,
                 padding: 0,
-                overflow: 'hidden',
+                opacity: backOpacity,
+                zIndex: flipped ? 2 : 1,
                 transform: [{ perspective: 1200 }, { rotateY: backRotate }],
               },
             ]}
           >
+            <View style={styles.backInner}>
             {/* Clean Back Header (tap to flip back) */}
             <Pressable
               onPress={toggleFlip}
@@ -395,6 +406,7 @@ export function FlashcardsModal() {
                 <AudioPlayChip label="Pronounce" kind="term" term={card.term} palette={palette} />
               </View>
             </ScrollView>
+            </View>
           </Animated.View>
         </View>
       </View>
@@ -425,12 +437,17 @@ export function FlashcardsModal() {
               ).map((btn) => (
                 <Pressable
                   key={btn.rating}
+                  disabled={Boolean(busyAction)}
                   accessibilityRole="button"
                   accessibilityLabel={`Rate ${btn.label}`}
                   onPress={() => void rate(btn.rating)}
                   style={[
                     styles.ratePill,
-                    { backgroundColor: btn.bg, borderBottomColor: btn.lip },
+                    {
+                      backgroundColor: btn.bg,
+                      borderBottomColor: btn.lip,
+                      opacity: busyAction ? 0.55 : 1,
+                    },
                   ]}
                 >
                   <Text style={styles.rateLabel}>{btn.label}</Text>
@@ -457,18 +474,25 @@ const styles = StyleSheet.create({
   },
   cardSlot: {
     flex: 1,
-    maxHeight: 620,
+    maxHeight: 580,
+    marginBottom: 10,
     position: 'relative',
   },
   deckGhost: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    right: 10,
-    bottom: -8,
+    top: 12,
+    left: 14,
+    right: 14,
+    bottom: -7,
+    zIndex: 0,
     borderRadius: RADIUS.xl,
     borderWidth: 1.5,
-    opacity: 0.55,
+    opacity: 0.5,
+  },
+  backInner: {
+    flex: 1,
+    borderRadius: RADIUS.xl - 2,
+    overflow: 'hidden',
   },
   face: {
     position: 'absolute',
