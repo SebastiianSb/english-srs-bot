@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { DEFAULT_FEEDBACK_PREFS, FeedbackPrefs } from './soundEffects';
-import { ThemeMode } from '../theme/colors';
+import { DEFAULT_THEME_STYLE, ThemeMode, ThemeStyleId } from '../theme/colors';
 import { ConnectionConfig, DesktopState, WidgetPayload } from '../types/api';
 
 const KEYS = {
@@ -10,6 +10,7 @@ const KEYS = {
   token: 'english_srs_widget_token',
   demoMode: 'english_srs_demo_mode',
   themeMode: 'english_srs_theme_mode',
+  themeStyle: 'english_srs_theme_style',
   cachedState: 'english_srs_cached_state_v1',
   cachedWidget: 'english_srs_cached_widget_v1',
   notifEnabled: 'english_srs_notif_enabled',
@@ -122,6 +123,25 @@ export async function loadThemeMode(): Promise<ThemeMode> {
 
 export async function saveThemeMode(mode: ThemeMode): Promise<void> {
   await AsyncStorage.setItem(KEYS.themeMode, mode);
+}
+
+export async function loadThemeStyle(): Promise<ThemeStyleId> {
+  const raw = await AsyncStorage.getItem(KEYS.themeStyle);
+  if (
+    raw === 'fitness' ||
+    raw === 'crypto' ||
+    raw === 'ai' ||
+    raw === 'gaming' ||
+    raw === 'music' ||
+    raw === 'fintech'
+  ) {
+    return raw;
+  }
+  return DEFAULT_THEME_STYLE;
+}
+
+export async function saveThemeStyle(styleId: ThemeStyleId): Promise<void> {
+  await AsyncStorage.setItem(KEYS.themeStyle, styleId);
 }
 
 export async function loadCachedState(): Promise<DesktopState | null> {

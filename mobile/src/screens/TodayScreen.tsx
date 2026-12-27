@@ -25,7 +25,7 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { MODULE_BY_COMMAND, resolveCommandFromSchedule } from '../data/modules';
-import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
+import { MONO_FONT, RADIUS, SPACING, getReadableOnColor, hexToRgba } from '../theme/colors';
 import { ScheduleItem } from '../types/api';
 
 const DAY_TAG_MAP: Record<string, number> = {
@@ -345,7 +345,7 @@ export function TodayScreen() {
                   {
                     backgroundColor: palette.surface,
                     borderWidth: 1.5,
-                    borderColor: palette.isDark ? 'rgba(118, 73, 204, 0.55)' : 'rgba(91, 54, 166, 0.28)',
+                    borderColor: hexToRgba(palette.violet, palette.isDark ? 0.55 : 0.30),
                     borderBottomColor: palette.borderLip,
                   },
                 ]}
@@ -392,7 +392,13 @@ export function TodayScreen() {
                   fullWidth
                   loading={card.loading}
                   palette={palette}
-                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
+                  icon={
+                    <Play
+                      size={14}
+                      color={getReadableOnColor(palette.violet)}
+                      fill={getReadableOnColor(palette.violet)}
+                    />
+                  }
                   onPress={card.onPress}
                 />
               </View>

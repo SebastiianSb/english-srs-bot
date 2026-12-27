@@ -68,6 +68,7 @@ import {
   RADIUS,
   SPACING,
   getCategoryTone,
+  getReadableOnColor,
   toSentenceCase,
 } from '../../theme/colors';
 import { ContentSection, SpoilerItem } from '../../types/api';
@@ -132,22 +133,22 @@ export function TactileButton({
   const scheme = (() => {
     switch (variant) {
       case 'success':
-        return { bg: palette.emerald, lip: palette.emeraldLip, fg: palette.cyanOnSolid, border: palette.emeraldLip };
+        return { bg: palette.emerald, lip: palette.emeraldLip, fg: getReadableOnColor(palette.emerald), border: palette.emeraldLip };
       case 'amber':
-        return { bg: palette.amber, lip: palette.amberLip, fg: palette.isDark ? '#071226' : '#0A0E27', border: palette.amberLip };
+        return { bg: palette.amber, lip: palette.amberLip, fg: getReadableOnColor(palette.amber), border: palette.amberLip };
       case 'coral':
-        return { bg: palette.coral, lip: palette.coralLip, fg: '#FFFFFF', border: palette.coralLip };
+        return { bg: palette.coral, lip: palette.coralLip, fg: getReadableOnColor(palette.coral), border: palette.coralLip };
       case 'violet':
-        return { bg: palette.violet, lip: palette.violetLip, fg: '#FFFFFF', border: palette.violetLip };
+        return { bg: palette.violet, lip: palette.violetLip, fg: getReadableOnColor(palette.violet), border: palette.violetLip };
       case 'sky':
-        return { bg: palette.sky, lip: palette.skyLip, fg: palette.cyanOnSolid, border: palette.skyLip };
+        return { bg: palette.sky, lip: palette.skyLip, fg: getReadableOnColor(palette.sky), border: palette.skyLip };
       case 'secondary':
         return { bg: palette.surface, lip: palette.borderLip, fg: palette.textPrimary, border: palette.border };
       case 'ghost':
         return { bg: 'transparent', lip: 'transparent', fg: palette.textSecondary, border: 'transparent' };
       case 'primary':
       default:
-        return { bg: palette.cobalt, lip: palette.cobaltLip, fg: palette.cyanOnSolid, border: palette.cobaltLip };
+        return { bg: palette.cobalt, lip: palette.cobaltLip, fg: getReadableOnColor(palette.cobalt), border: palette.cobaltLip };
     }
   })();
 

@@ -17,7 +17,7 @@ export function AmbientGlow({
   intensity?: number;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const pair = getAmbientGlow(tintKey);
+  const pair = getAmbientGlow(tintKey, palette.styleId);
   const pOp = Math.min(0.62, (palette.isDark ? 0.44 : 0.34) * intensity);
   const sOp = Math.min(0.52, (palette.isDark ? 0.35 : 0.27) * intensity);
   const lOp = pOp * (palette.isDark ? 0.44 : 0.50);

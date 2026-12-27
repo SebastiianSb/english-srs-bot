@@ -27,14 +27,23 @@ import {
   loadFeedbackPrefs,
   loadNotificationPrefs,
   loadThemeMode,
+  loadThemeStyle,
   saveCachedState,
   saveCachedWidget,
   saveConnectionConfig,
   saveFeedbackPrefs,
   saveNotificationPrefs,
   saveThemeMode,
+  saveThemeStyle,
 } from '../services/storage';
-import { Palette, ResolvedTheme, ThemeMode, getPalette } from '../theme/colors';
+import {
+  DEFAULT_THEME_STYLE,
+  Palette,
+  ResolvedTheme,
+  ThemeMode,
+  ThemeStyleId,
+  getPalette,
+} from '../theme/colors';
 import { ConnectionConfig, DesktopState, ScheduleItem, TabId, WidgetPayload } from '../types/api';
 
 export type ActiveModal =
@@ -72,6 +81,7 @@ interface AppContextValue {
   isDemo: boolean;
   isConfigured: boolean;
   themeMode: ThemeMode;
+  themeStyle: ThemeStyleId;
   resolvedTheme: ResolvedTheme;
   palette: Palette;
   activeTab: TabId;
@@ -89,6 +99,7 @@ interface AppContextValue {
   notificationPrefs: NotificationPrefs;
   feedbackPrefs: FeedbackPrefs;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
+  setThemeStyle: (styleId: ThemeStyleId) => Promise<void>;
   updateNotificationPrefs: (next: NotificationPrefs) => Promise<boolean>;
   updateFeedbackPrefs: (next: FeedbackPrefs) => Promise<void>;
   refreshAll: (silent?: boolean) => Promise<void>;
@@ -114,6 +125,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [config, setConfig] = useState<ConnectionConfig>({ baseUrl: '', token: '', demoMode: true });
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
+  const [themeStyle, setThemeStyleState] = useState<ThemeStyleId>(DEFAULT_THEME_STYLE);
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [modal, setModal] = useState<ActiveModal>(null);
   const [state, setState] = useState<DesktopState>(DEMO_STATE);
@@ -133,7 +145,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isConfigured = Boolean(config.baseUrl && config.token);
   const resolvedTheme: ResolvedTheme =
     themeMode === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : themeMode;
-  const palette = useMemo(() => getPalette(resolvedTheme), [resolvedTheme]);
+  const palette = useMemo(() => getPalette(resolvedTheme, themeStyle), [resolvedTheme, themeStyle]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -175,9 +187,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     configureNotificationHandler();
     (async () => {
-      const [cfg, savedTheme, savedNotif, savedFeedback, cachedSt, cachedW] = await Promise.all([
+      const [cfg, savedTheme, savedStyle, savedNotif, savedFeedback, cachedSt, cachedW] = await Promise.all([
         loadConnectionConfig(),
         loadThemeMode(),
+        loadThemeStyle(),
         loadNotificationPrefs(),
         loadFeedbackPrefs(),
         loadCachedState(),
@@ -185,6 +198,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
       setConfig(cfg);
       setThemeModeState(savedTheme);
+      setThemeStyleState(savedStyle);
       setNotificationPrefs(savedNotif);
       setFeedbackPrefsState(savedFeedback);
       applyFeedbackPrefs(savedFeedback);
@@ -228,6 +242,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setThemeMode = useCallback(async (mode: ThemeMode) => {
     setThemeModeState(mode);
     await saveThemeMode(mode);
+  }, []);
+
+  const setThemeStyle = useCallback(async (styleId: ThemeStyleId) => {
+    setThemeStyleState(styleId);
+    await saveThemeStyle(styleId);
   }, []);
 
   const updateNotificationPrefs = useCallback(
@@ -797,6 +816,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isDemo,
       isConfigured,
       themeMode,
+      themeStyle,
       resolvedTheme,
       palette,
       activeTab,
@@ -814,6 +834,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notificationPrefs,
       feedbackPrefs,
       setThemeMode,
+      setThemeStyle,
       updateNotificationPrefs,
       updateFeedbackPrefs,
       refreshAll,
@@ -850,12 +871,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       runAction,
       saveAndTestConnection,
       setThemeMode,
+      setThemeStyle,
       showToast,
       startModule,
       state,
       submitReply,
       switchToDemoMode,
       themeMode,
+      themeStyle,
       toast,
       updateNotificationPrefs,
       updateFeedbackPrefs,

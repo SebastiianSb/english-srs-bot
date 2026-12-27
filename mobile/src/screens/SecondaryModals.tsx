@@ -1,8 +1,10 @@
 import {
   Bell,
+  Check,
   CheckCircle2,
   Monitor,
   Moon,
+  Palette as PaletteIcon,
   RefreshCw,
   Server,
   Sun,
@@ -37,7 +39,15 @@ import { useApp } from '../context/AppContext';
 import { downloadChartToCache } from '../services/api';
 import { REMINDER_DEFS, sendTestNotification } from '../services/notifications';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, RADIUS, SPACING, ThemeMode, toSentenceCase } from '../theme/colors';
+import {
+  MONO_FONT,
+  RADIUS,
+  SPACING,
+  THEME_STYLES,
+  ThemeMode,
+  getThemeStyleMeta,
+  toSentenceCase,
+} from '../theme/colors';
 
 export function SettingsModal() {
   const insets = useSafeAreaInsets();
@@ -46,7 +56,9 @@ export function SettingsModal() {
     config,
     isDemo,
     themeMode,
+    themeStyle,
     setThemeMode,
+    setThemeStyle,
     saveAndTestConnection,
     switchToDemoMode,
     resetConnection,
@@ -95,7 +107,7 @@ export function SettingsModal() {
         <TactileCard palette={palette}>
           <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Appearance</Text>
           <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-            Cobalt & Mint Coach in Light, Dark, or follow your phone.
+            {`${getThemeStyleMeta(themeStyle).name} in Light, Dark, or follow your phone.`}
           </Text>
           <View style={styles.themeRow}>
             {(
@@ -125,6 +137,83 @@ export function SettingsModal() {
                   <Icon size={18} color={active ? palette.cyanOnSolid : palette.textSecondary} strokeWidth={2.5} />
                   <Text style={[styles.themeLbl, { color: active ? palette.cyanOnSolid : palette.textPrimary }]}>
                     {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </TactileCard>
+
+        {/* App Style Selector (6 curated palettes in Dark & Light) */}
+        <TactileCard palette={palette}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <PaletteIcon size={18} color={palette.cobaltText} strokeWidth={2.5} />
+              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>App style</Text>
+            </View>
+            <BadgePill
+              label={getThemeStyleMeta(themeStyle).code}
+              bg={palette.cobaltSoft}
+              fg={palette.cobaltText}
+              mono
+            />
+          </View>
+          <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+            Switch colors and ambient background glow across all modules. Each style adapts to Light & Dark mode.
+          </Text>
+          <View style={styles.styleGrid}>
+            {THEME_STYLES.map((st) => {
+              const active = themeStyle === st.id;
+              return (
+                <Pressable
+                  key={st.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${st.code} ${st.name}`}
+                  onPress={() => {
+                    triggerHaptic('light');
+                    playSfx('tap');
+                    void setThemeStyle(st.id);
+                  }}
+                  style={[
+                    styles.styleTile,
+                    {
+                      backgroundColor: active ? palette.surfaceElevated : palette.surfaceMuted,
+                      borderColor: active ? palette.cobalt : palette.border,
+                      borderBottomColor: active ? palette.cobaltLip : palette.borderLip,
+                      borderBottomWidth: active ? 4 : 2,
+                    },
+                  ]}
+                >
+                  <View style={styles.styleTileTop}>
+                    <Text style={[styles.styleCode, { color: active ? palette.cobaltText : palette.textMuted }]}>
+                      {st.code}
+                    </Text>
+                    {active ? (
+                      <View style={[styles.styleCheck, { backgroundColor: palette.cobalt }]}>
+                        <Check size={11} color={palette.cyanOnSolid} strokeWidth={3} />
+                      </View>
+                    ) : null}
+                  </View>
+                  <View style={styles.swatchRow}>
+                    {st.swatches.map((hex, i) => (
+                      <View
+                        key={`${st.id}-sw-${i}`}
+                        style={[
+                          styles.swatchDot,
+                          {
+                            backgroundColor: hex,
+                            borderColor: palette.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(10,14,39,0.16)',
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                  <Text numberOfLines={1} style={[styles.styleName, { color: palette.textPrimary }]}>
+                    {st.name}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.styleTag, { color: palette.textMuted }]}>
+                    {st.tagline}
                   </Text>
                 </Pressable>
               );
@@ -619,6 +708,58 @@ const styles = StyleSheet.create({
   themeLbl: {
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  styleGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  styleTile: {
+    flexBasis: '46%',
+    flexGrow: 1,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    gap: 6,
+  },
+  styleTileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 18,
+  },
+  styleCode: {
+    fontSize: 11,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  styleCheck: {
+    width: 18,
+    height: 18,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginVertical: 2,
+  },
+  swatchDot: {
+    width: 22,
+    height: 22,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+  },
+  styleName: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    letterSpacing: -0.1,
+  },
+  styleTag: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   fieldGroup: {
     gap: 5,

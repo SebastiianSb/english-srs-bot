@@ -19,7 +19,14 @@ import {
   SessionCommand,
   resolveModuleBySessionType,
 } from '../data/modules';
-import { MONO_FONT, RADIUS, SPACING, getCategoryTone, toSentenceCase } from '../theme/colors';
+import {
+  MONO_FONT,
+  RADIUS,
+  SPACING,
+  getCategoryTone,
+  getReadableOnColor,
+  toSentenceCase,
+} from '../theme/colors';
 
 export function ModuleWorkspaceModal({ command }: { command: SessionCommand }) {
   const insets = useSafeAreaInsets();
@@ -257,7 +264,13 @@ export function ModuleWorkspaceModal({ command }: { command: SessionCommand }) {
                 variant="success"
                 fullWidth
                 palette={palette}
-                icon={<Play size={15} color={palette.isDark ? '#071226' : '#FFFFFF'} fill={palette.isDark ? '#071226' : '#FFFFFF'} />}
+                icon={
+                  <Play
+                    size={15}
+                    color={getReadableOnColor(palette.emerald)}
+                    fill={getReadableOnColor(palette.emerald)}
+                  />
+                }
                 onPress={handleResume}
               />
             </View>
@@ -310,8 +323,24 @@ export function ModuleWorkspaceModal({ command }: { command: SessionCommand }) {
             ) : (
               <Play
                 size={15}
-                color={palette.isDark && mod.category !== 'writing' ? '#071226' : '#FFFFFF'}
-                fill={palette.isDark && mod.category !== 'writing' ? '#071226' : '#FFFFFF'}
+                color={getReadableOnColor(
+                  mod.voiceFirst
+                    ? palette.emerald
+                    : mod.category === 'quizzes'
+                      ? palette.amber
+                      : mod.category === 'writing'
+                        ? palette.violet
+                        : palette.cobalt,
+                )}
+                fill={getReadableOnColor(
+                  mod.voiceFirst
+                    ? palette.emerald
+                    : mod.category === 'quizzes'
+                      ? palette.amber
+                      : mod.category === 'writing'
+                        ? palette.violet
+                        : palette.cobalt,
+                )}
               />
             )
           }

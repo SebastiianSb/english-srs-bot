@@ -23,7 +23,7 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, Palette, RADIUS, SPACING, toSentenceCase } from '../theme/colors';
+import { MONO_FONT, Palette, RADIUS, SPACING, getReadableOnColor, hexToRgba, toSentenceCase } from '../theme/colors';
 
 /**
  * Parses lightweight inline Telegram HTML tags (<b>, <u>, <i>) inside flashcard
@@ -466,8 +466,6 @@ export function FlashcardsModal() {
                     sub: '<1d',
                     bg: palette.coral,
                     lip: palette.coralLip,
-                    fg: '#FFFFFF',
-                    subFg: 'rgba(255,255,255,0.88)',
                   },
                   {
                     rating: 2 as const,
@@ -475,8 +473,6 @@ export function FlashcardsModal() {
                     sub: 'Soon',
                     bg: palette.amber,
                     lip: palette.amberLip,
-                    fg: palette.isDark ? '#071226' : '#0A0E27',
-                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(10,14,39,0.76)',
                   },
                   {
                     rating: 3 as const,
@@ -484,8 +480,6 @@ export function FlashcardsModal() {
                     sub: 'Normal',
                     bg: palette.emerald,
                     lip: palette.emeraldLip,
-                    fg: palette.cyanOnSolid,
-                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.88)',
                   },
                   {
                     rating: 4 as const,
@@ -493,11 +487,12 @@ export function FlashcardsModal() {
                     sub: 'Later',
                     bg: palette.sky,
                     lip: palette.skyLip,
-                    fg: palette.cyanOnSolid,
-                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.88)',
                   },
                 ]
-              ).map((btn) => (
+              ).map((btn) => {
+                const fg = getReadableOnColor(btn.bg);
+                const subFg = hexToRgba(fg, 0.8);
+                return (
                 <Pressable
                   key={btn.rating}
                   disabled={Boolean(busyAction)}
@@ -513,10 +508,11 @@ export function FlashcardsModal() {
                     },
                   ]}
                 >
-                  <Text style={[styles.rateLabel, { color: btn.fg }]}>{btn.label}</Text>
-                  <Text style={[styles.rateSub, { color: btn.subFg }]}>{btn.sub}</Text>
+                  <Text style={[styles.rateLabel, { color: fg }]}>{btn.label}</Text>
+                  <Text style={[styles.rateSub, { color: subFg }]}>{btn.sub}</Text>
                 </Pressable>
-              ))}
+                );
+              })}
             </View>
           </View>
         )}
