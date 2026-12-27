@@ -69,6 +69,7 @@ import {
   SPACING,
   getCategoryTone,
   getReadableOnColor,
+  hexToRgba,
   toSentenceCase,
 } from '../../theme/colors';
 import { ContentSection, SpoilerItem } from '../../types/api';
@@ -509,7 +510,7 @@ export function SessionTopBar({
   barColor?: string;
 }) {
   return (
-    <View style={[styles.topBar, { borderBottomColor: palette.border, backgroundColor: palette.surface }]}>
+    <View style={styles.topBar}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Close"
@@ -519,7 +520,13 @@ export function SessionTopBar({
           onClose();
         }}
         hitSlop={10}
-        style={[styles.closeCircle, { backgroundColor: palette.surfaceMuted }]}
+        style={[
+          styles.closeCircle,
+          {
+            backgroundColor: hexToRgba(palette.surface, palette.isDark ? 0.56 : 0.74),
+            borderColor: hexToRgba(palette.border, palette.isDark ? 0.72 : 0.88),
+          },
+        ]}
       >
         <X size={20} color={palette.textPrimary} strokeWidth={2.5} />
       </Pressable>
@@ -1658,14 +1665,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1.5,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.sm + 2,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 0,
     gap: SPACING.md,
   },
   closeCircle: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: RADIUS.pill,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
