@@ -783,9 +783,18 @@ const PRESERVED_ACRONYMS = new Set([
   'I',
 ]);
 
+const PROPER_NOUNS: Record<string, string> = {
+  spanish: 'Spanish',
+  english: 'English',
+  colombia: 'Colombia',
+  colombian: 'Colombian',
+  bogota: 'Bogota',
+  azure: 'Azure',
+};
+
 /**
  * Converts ALL-CAPS or noisy titles/labels into clean Sentence case:
- * only the first letter capitalized, rest natural, real acronyms preserved.
+ * only the first letter capitalized, rest natural, real acronyms & proper nouns preserved.
  */
 export function toSentenceCase(raw: string): string {
   const trimmed = String(raw || '').trim();
@@ -801,13 +810,14 @@ export function toSentenceCase(raw: string): string {
       if (/^(?:A|B|C|D)\/(?:A|B|C|D)$/i.test(bare)) return word.toUpperCase();
       if (/^\d+\/\d+$/.test(bare)) return word;
       if (/^\d+d$/i.test(bare)) return word.toLowerCase();
-      // Leave mixed-case brand words like "YouTube" or "English" natural when not all caps
+      const proper = PROPER_NOUNS[bare.toLowerCase()];
+      if (proper) return word.replace(bare, proper);
+      // Leave mixed-case brand words like "YouTube" natural when not all caps
       const isAllCaps = bare.length > 1 && bare === bare.toUpperCase() && /[A-Z]/.test(bare);
       const lowered = isAllCaps || idx > 0 ? word.toLowerCase() : word.toLowerCase();
       if (idx === 0) {
         return lowered.replace(/^([^a-zA-ZÀ-ÿ]*)([a-zA-ZÀ-ÿ])/, (_, pre, ch) => `${pre}${ch.toUpperCase()}`);
       }
-      // Keep Spanish/English acronyms untouched, otherwise lowercase
       return isAllCaps ? lowered : word.length > 0 && word === word.toUpperCase() ? lowered : word;
     })
     .join(' ');

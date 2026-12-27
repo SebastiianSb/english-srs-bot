@@ -555,7 +555,7 @@ export function SessionTopBar({
 }
 
 const RAW_EMOJI_PREFIX_RE =
-  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀📐📏•·\-─=]+/u;
+  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚📘📗📙📕📓🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀📐📏📱📲💻🎭🏟️💼🎧🎤•·\-─=]+/u;
 
 function stripLeadingDecor(raw: string): string {
   return raw.replace(RAW_EMOJI_PREFIX_RE, '').replace(/^[\s:]+/, '').trim();
@@ -565,7 +565,9 @@ function cleanInlineEmoji(raw: string): string {
   return raw
     .replace(/\((?:[🇺🇸🇬🇧🇨🇦🇦🇺🇮🇪🇳🇿\s]+)\)/gu, '')
     .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '')
+    .replace(/[📱📲💻🗣️🎭🏟️💼🎧🎤📘📗📙📕📓🎯👁️]\uFE0F?/gu, '')
     .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,;!?])/g, '$1')
     .trim();
 }
 
@@ -642,12 +644,13 @@ export function ExamplesAccordion({
 
 type ParsedBlock =
   | { kind: 'step_header'; title: string; step: number; total: number }
+  | { kind: 'term_intro'; index?: string; term: string; badge?: string }
   | { kind: 'target_term'; eyebrow: string; terms: string[]; round?: string; isBoss?: boolean }
   | { kind: 'boss_alert'; text: string }
   | { kind: 'meta_badges'; items: string[] }
   | { kind: 'field'; label: string; value: string; isSpoiler?: boolean; spoilerText?: string; isMono?: boolean }
   | { kind: 'challenge'; label: string; body: string }
-  | { kind: 'context_shift'; label: string; body: string }
+  | { kind: 'context_shift'; label: string; body: string; contextBadge?: string }
   | { kind: 'tip'; text: string }
   | { kind: 'grammar'; label: string; lines: string[] }
   | { kind: 'examples'; label: string; lines: string[] }
@@ -819,6 +822,9 @@ function parseNativeSectionBlocks(
           /^TURN\s+\d+\s+TARGET TERM:/i.test(u) ||
           u.startsWith('COMBINE TERMS:') ||
           u.startsWith('CONTEXT:') ||
+          u.startsWith('CONTEXT & SCENARIO:') ||
+          u.startsWith('CONTEXT AND SCENARIO:') ||
+          u.startsWith('SCENARIO:') ||
           u.startsWith('CONTEXT SHIFT:') ||
           u.startsWith('BOSS TERM:') ||
           u.startsWith('CHALLENGE:')
@@ -868,14 +874,32 @@ function parseNativeSectionBlocks(
       if (uUpper.startsWith('CONTEXT SHIFT:')) {
         flushGrammar();
         const body = uStripped.slice('CONTEXT SHIFT:'.length).trim();
-        blocks.push({ kind: 'context_shift', label: 'Context Shift', body: cleanInlineEmoji(body) });
+        blocks.push({ kind: 'context_shift', label: 'Context shift', body: cleanInlineEmoji(body) });
         continue;
       }
 
-      if (uUpper.startsWith('CONTEXT:')) {
+      const scenarioMatch = uStripped.match(/^(?:CONTEXT\s*(?:&|AND)\s*SCENARIO|SCENARIO|CONTEXT)\s*:\s*(.+)$/i);
+      if (scenarioMatch) {
         flushGrammar();
-        const body = uStripped.slice('CONTEXT:'.length).trim();
-        blocks.push({ kind: 'context_shift', label: 'Context', body: cleanInlineEmoji(body) });
+        const rawBody = cleanInlineEmoji(scenarioMatch[1].trim());
+        const badgeM = rawBody.match(/\s*\((Primary Context|Other Context|Secondary Context)\)\s*$/i);
+        const contextBadge = badgeM ? toSentenceCase(badgeM[1]) : undefined;
+        const body = badgeM ? rawBody.slice(0, badgeM.index).trim() : rawBody;
+        const label = /scenario/i.test(uStripped.split(':')[0] || '') ? 'Context & scenario' : 'Context';
+        blocks.push({ kind: 'context_shift', label, body, contextBadge });
+        continue;
+      }
+
+      // Numbered term intro card (e.g. "1. PLAY DEVIL'S ADVOCATE • [FULL IDIOM]")
+      const termIntroMatch = uStripped.match(/^(?:(\d+)\.\s+)?(.+?)\s*[•·]\s*\[([^\]]+)\]\s*$/);
+      if (termIntroMatch && !/STEP|TERMS|MIN/i.test(termIntroMatch[3])) {
+        flushGrammar();
+        blocks.push({
+          kind: 'term_intro',
+          index: termIntroMatch[1],
+          term: toSentenceCase(cleanInlineEmoji(termIntroMatch[2])),
+          badge: toSentenceCase(termIntroMatch[3].trim()),
+        });
         continue;
       }
 
@@ -904,10 +928,8 @@ function parseNativeSectionBlocks(
     if (
       hasSplitLabel ||
       /^(BONUS TARGET TERM|TURN\s+\d+\s+TARGET TERM|TARGET TERM|COMBINE TERMS)\s*:/i.test(stripped) ||
-      upper.startsWith('BOSS TERM:') ||
-      upper.startsWith('CONTEXT SHIFT:') ||
-      upper.startsWith('CONTEXT:') ||
-      upper.startsWith('RETRIEVAL-FIRST:') ||
+      /^(?:CONTEXT\s*(?:&|AND)\s*SCENARIO|SCENARIO|CONTEXT SHIFT|CONTEXT|BOSS TERM|RETRIEVAL-FIRST)\s*:/i.test(stripped) ||
+      /^(?:\d+\.\s+)?.+?\s*[•·]\s*\[([^\]]+)\]\s*$/.test(stripped) && !/STEP|TERMS|MIN/i.test(stripped) ||
       upper.startsWith('CHALLENGE:') ||
       upper === 'CHALLENGE'
     ) {
@@ -1311,12 +1333,33 @@ export function StructuredContent({
           !upperTitle.includes('GRAMMAR') &&
           !/[—\-–]\s*STEP\s+\d+\s+OF\s+\d+/i.test(rawCleanTitle);
 
+        const headerPartsMatch = rawCleanTitle.match(/^(.+?)\s*[•·]\s*\[([^\]]+)\]\s*$/);
+        const headerMainTitle = headerPartsMatch
+          ? toSentenceCase(headerPartsMatch[1].trim())
+          : toSentenceCase(rawCleanTitle);
+        const headerMetaBadge = headerPartsMatch
+          ? headerPartsMatch[2].replace(/\s*[•·]\s*/g, ' · ').toLowerCase().trim()
+          : undefined;
+
         return (
-          <View key={`${sec.title}-${i}`} style={{ gap: SPACING.sm }}>
+          <View key={`${sec.title}-${i}`} style={{ gap: SPACING.sm + 3 }}>
             {hasTitleBadge ? (
-              <Text style={[styles.nativeHeader, { color: palette.textPrimary }]}>
-                {rawCleanTitle}
-              </Text>
+              <View
+                style={[
+                  styles.nativeHeaderStrip,
+                  { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                ]}
+              >
+                <View style={[styles.nativeHeaderIcon, { backgroundColor: palette.cobaltSoft }]}>
+                  <BookOpen size={14} color={palette.cobaltText} strokeWidth={2.5} />
+                </View>
+                <Text numberOfLines={1} style={[styles.nativeHeader, { color: palette.textPrimary }]}>
+                  {headerMainTitle}
+                </Text>
+                {headerMetaBadge ? (
+                  <BadgePill label={headerMetaBadge} bg={palette.cobaltSoft} fg={palette.cobaltText} mono />
+                ) : null}
+              </View>
             ) : null}
 
             {blocks.map((blk, bi) => {
@@ -1363,6 +1406,37 @@ export function StructuredContent({
                   </View>
                 );
               }
+              if (blk.kind === 'term_intro') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.termIntroCard,
+                      {
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.cobalt,
+                        borderBottomColor: palette.cobaltLip,
+                      },
+                    ]}
+                  >
+                    <View style={styles.termIntroTop}>
+                      {blk.index ? (
+                        <View style={[styles.termIndexPill, { backgroundColor: palette.cobalt }]}>
+                          <Text style={[styles.termIndexText, { color: getReadableOnColor(palette.cobalt) }]}>
+                            {`#${blk.index}`}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {blk.badge ? (
+                        <BadgePill label={blk.badge} bg={palette.violetSoft} fg={palette.violetText} />
+                      ) : null}
+                    </View>
+                    <Text style={[styles.termIntroTitle, { color: palette.textPrimary }]}>
+                      {blk.term}
+                    </Text>
+                  </View>
+                );
+              }
               if (blk.kind === 'target_term') {
                 const isBoss = Boolean(blk.isBoss);
                 const isCombined = blk.terms.length > 1;
@@ -1386,9 +1460,9 @@ export function StructuredContent({
                       <View style={styles.targetSpotlightLabelRow}>
                         <View style={[styles.targetSpotlightIcon, { backgroundColor: accent }]}>
                           {isBoss ? (
-                            <Flame size={14} color="#FFFFFF" strokeWidth={2.6} />
+                            <Flame size={14} color={getReadableOnColor(accent)} strokeWidth={2.6} />
                           ) : (
-                            <Target size={14} color="#FFFFFF" strokeWidth={2.6} />
+                            <Target size={14} color={getReadableOnColor(accent)} strokeWidth={2.6} />
                           )}
                         </View>
                         <Text style={[styles.targetSpotlightEyebrow, { color: fg }]}>
@@ -1479,32 +1553,71 @@ export function StructuredContent({
                   return (
                     <SpoilerReveal
                       key={bi}
-                      label={blk.label}
+                      label={toSentenceCase(blk.label)}
                       text={blk.spoilerText}
                       palette={palette}
                     />
                   );
                 }
+                const fieldMeta = (() => {
+                  switch (blk.label) {
+                    case 'PRONUNCIATION':
+                      return { accent: palette.cobalt, fg: palette.cobaltText, icon: Volume2 };
+                    case 'DEFINITION':
+                      return { accent: palette.violet, fg: palette.violetText, icon: BookOpen };
+                    case 'PRIMARY CONTEXT':
+                      return { accent: palette.emerald, fg: palette.emeraldText, icon: Target };
+                    case 'OTHER CONTEXT':
+                      return { accent: palette.sky, fg: palette.skyText, icon: Repeat };
+                    case 'GLOBAL ENGLISH':
+                    case 'REGIONAL USAGE':
+                      return { accent: palette.sky, fg: palette.skyText, icon: Compass };
+                    case 'NEXT REVIEW':
+                      return { accent: palette.amber, fg: palette.amberText, icon: Flag };
+                    default:
+                      return { accent: palette.cobalt, fg: palette.cobaltText, icon: Sparkles };
+                  }
+                })();
+                const FieldIcon = fieldMeta.icon;
+                const pronSplit = blk.isMono ? blk.value.match(/^(\/[^/]+\/)\s*\(([^)]+)\)\s*$/) : null;
                 return (
                   <View
                     key={bi}
                     style={[
                       styles.fieldRow,
-                      { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                      {
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.border,
+                        borderLeftColor: fieldMeta.accent,
+                      },
                     ]}
                   >
-                    <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
-                      {blk.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.fieldValue,
-                        { color: blk.isMono ? palette.cobaltText : palette.textPrimary },
-                        blk.isMono ? { fontFamily: MONO_FONT } : undefined,
-                      ]}
-                    >
-                      {blk.value}
-                    </Text>
+                    <View style={styles.fieldLabelRow}>
+                      <FieldIcon size={13} color={fieldMeta.fg} strokeWidth={2.5} />
+                      <Text style={[styles.fieldLabel, { color: fieldMeta.fg }]}>
+                        {toSentenceCase(blk.label)}
+                      </Text>
+                    </View>
+                    {pronSplit ? (
+                      <View style={{ gap: 2 }}>
+                        <Text style={[styles.fieldValue, { color: palette.cobaltText, fontFamily: MONO_FONT, fontWeight: '800' }]}>
+                          {pronSplit[1]}
+                        </Text>
+                        <Text style={[styles.fieldSubGuide, { color: palette.textSecondary }]}>
+                          {pronSplit[2]}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text
+                        style={[
+                          styles.fieldValue,
+                          { color: blk.isMono ? palette.cobaltText : palette.textPrimary },
+                          blk.isMono ? { fontFamily: MONO_FONT, fontWeight: '800' } : undefined,
+                        ]}
+                      >
+                        {blk.value}
+                      </Text>
+                    )}
                   </View>
                 );
               }
@@ -1518,13 +1631,24 @@ export function StructuredContent({
                         backgroundColor: palette.skySoft,
                         borderColor: palette.sky,
                         borderLeftWidth: 4,
+                        gap: 6,
                       },
                     ]}
                   >
-                    <Text style={[styles.sectionTitle, { color: palette.skyText }]}>
-                      {toSentenceCase(blk.label)}
-                    </Text>
-                    <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
+                    <View style={styles.contextHeaderRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
+                        <View style={[styles.contextIconChip, { backgroundColor: palette.sky }]}>
+                          <Compass size={13} color={getReadableOnColor(palette.sky)} strokeWidth={2.5} />
+                        </View>
+                        <Text style={[styles.sectionTitle, { color: palette.skyText, marginBottom: 0 }]}>
+                          {toSentenceCase(blk.label)}
+                        </Text>
+                      </View>
+                      {blk.contextBadge ? (
+                        <BadgePill label={blk.contextBadge} bg={palette.surface} fg={palette.skyText} />
+                      ) : null}
+                    </View>
+                    <Text style={[styles.contextBodyText, { color: palette.textPrimary }]}>
                       {blk.body}
                     </Text>
                   </View>
@@ -1737,11 +1861,57 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  nativeHeaderStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.sm + 3,
+    paddingVertical: SPACING.sm,
+  },
+  nativeHeaderIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   nativeHeader: {
-    fontSize: 16,
+    flex: 1,
+    fontSize: 15,
     fontWeight: '900',
     letterSpacing: -0.2,
-    marginBottom: 2,
+  },
+  termIntroCard: {
+    borderWidth: 1.5,
+    borderBottomWidth: 3.5,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.md,
+    gap: 6,
+  },
+  termIntroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+  termIndexPill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  termIndexText: {
+    fontSize: 11,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  termIntroTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    lineHeight: 28,
   },
   metaBadgesWrap: {
     flexDirection: 'row',
@@ -1855,19 +2025,49 @@ const styles = StyleSheet.create({
   fieldRow: {
     borderRadius: RADIUS.md,
     borderWidth: 1,
+    borderLeftWidth: 3.5,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm + 2,
-    gap: 2,
+    paddingVertical: SPACING.sm + 3,
+    gap: 4,
+  },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   fieldLabel: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.2,
+  },
+  fieldSubGuide: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   fieldValue: {
     fontSize: 14.5,
     lineHeight: 20.5,
     fontWeight: '600',
+  },
+  contextHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  contextIconChip: {
+    width: 22,
+    height: 22,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  contextBodyText: {
+    fontSize: 14.5,
+    lineHeight: 20.5,
+    fontWeight: '700',
   },
   challengeBodyText: {
     fontSize: 15.5,
