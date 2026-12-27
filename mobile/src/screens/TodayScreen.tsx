@@ -342,40 +342,37 @@ export function TodayScreen() {
                 key={card.key}
                 style={[
                   styles.compactHeroCard,
-                  { backgroundColor: palette.emerald, borderBottomColor: palette.emeraldLip },
+                  {
+                    backgroundColor: palette.surface,
+                    borderWidth: 1.5,
+                    borderColor: palette.isDark ? 'rgba(118, 73, 204, 0.55)' : 'rgba(91, 54, 166, 0.28)',
+                    borderBottomColor: palette.borderLip,
+                  },
                 ]}
               >
                 <View style={styles.compactHeroTop}>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text
-                      style={[
-                        styles.compactHeroLabel,
-                        { color: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.92)' },
-                      ]}
-                    >
+                    <Text style={[styles.compactHeroLabel, { color: palette.cobaltText }]}>
                       {card.eyebrow}
                     </Text>
                     <Text
                       numberOfLines={1}
-                      style={[styles.compactHeroTitle, { color: palette.cyanOnSolid }]}
+                      style={[styles.compactHeroTitle, { color: palette.textPrimary }]}
                     >
                       {card.title}
                     </Text>
                   </View>
                   <BadgePill
                     label={card.badge}
-                    bg={palette.isDark ? 'rgba(7,18,38,0.16)' : 'rgba(255,255,255,0.22)'}
-                    fg={palette.cyanOnSolid}
+                    bg={palette.cobaltSoft}
+                    fg={palette.cobaltText}
                     mono
                   />
                 </View>
                 {card.subtitle ? (
                   <Text
                     numberOfLines={1}
-                    style={[
-                      styles.compactHeroNote,
-                      { color: palette.isDark ? 'rgba(7,18,38,0.84)' : 'rgba(255,255,255,0.94)' },
-                    ]}
+                    style={[styles.compactHeroNote, { color: palette.textSecondary }]}
                   >
                     {card.subtitle}
                   </Text>
@@ -384,7 +381,7 @@ export function TodayScreen() {
                   <ProgressBar
                     progress={card.progress}
                     palette={palette}
-                    color={palette.cyanOnSolid}
+                    color={palette.cobalt}
                     height={8}
                   />
                 ) : null}
