@@ -342,7 +342,7 @@ export function TodayScreen() {
                 key={card.key}
                 style={[
                   styles.compactHeroCard,
-                  { backgroundColor: palette.cobalt, borderBottomColor: palette.cobaltLip },
+                  { backgroundColor: palette.emerald, borderBottomColor: palette.emeraldLip },
                 ]}
               >
                 <View style={styles.compactHeroTop}>
@@ -350,7 +350,7 @@ export function TodayScreen() {
                     <Text
                       style={[
                         styles.compactHeroLabel,
-                        { color: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.85)' },
+                        { color: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.92)' },
                       ]}
                     >
                       {card.eyebrow}
@@ -374,7 +374,7 @@ export function TodayScreen() {
                     numberOfLines={1}
                     style={[
                       styles.compactHeroNote,
-                      { color: palette.isDark ? 'rgba(7,18,38,0.84)' : 'rgba(255,255,255,0.9)' },
+                      { color: palette.isDark ? 'rgba(7,18,38,0.84)' : 'rgba(255,255,255,0.94)' },
                     ]}
                   >
                     {card.subtitle}
@@ -390,18 +390,12 @@ export function TodayScreen() {
                 ) : null}
                 <TactileButton
                   title={card.cta}
-                  variant={palette.isDark ? 'violet' : 'success'}
+                  variant="violet"
                   compact
                   fullWidth
                   loading={card.loading}
                   palette={palette}
-                  icon={
-                    <Play
-                      size={14}
-                      color={palette.isDark ? '#FFFFFF' : palette.cyanOnSolid}
-                      fill={palette.isDark ? '#FFFFFF' : palette.cyanOnSolid}
-                    />
-                  }
+                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
                   onPress={card.onPress}
                 />
               </View>

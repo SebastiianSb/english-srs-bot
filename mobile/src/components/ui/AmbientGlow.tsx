@@ -18,26 +18,33 @@ export function AmbientGlow({
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const pair = getAmbientGlow(tintKey);
-  const pOp = Math.min(0.45, (palette.isDark ? 0.30 : 0.16) * intensity);
-  const sOp = Math.min(0.35, (palette.isDark ? 0.22 : 0.12) * intensity);
+  const pOp = Math.min(0.62, (palette.isDark ? 0.44 : 0.34) * intensity);
+  const sOp = Math.min(0.52, (palette.isDark ? 0.35 : 0.27) * intensity);
+  const lOp = pOp * (palette.isDark ? 0.44 : 0.50);
 
   return (
     <View pointerEvents="none" style={styles.wrap}>
-      <Svg width="100%" height={360} viewBox="0 0 400 360" preserveAspectRatio="xMidYMin slice">
+      <Svg width="100%" height="100%" viewBox="0 0 400 840" preserveAspectRatio="xMidYMid slice">
         <Defs>
-          <RadialGradient id={`gp_${uid}`} cx="32%" cy="10%" rx="58%" ry="58%">
+          <RadialGradient id={`gp_${uid}`} cx="24%" cy="13%" rx="70%" ry="42%">
             <Stop offset="0%" stopColor={pair.primary} stopOpacity={pOp} />
-            <Stop offset="55%" stopColor={pair.primary} stopOpacity={pOp * 0.28} />
-            <Stop offset="100%" stopColor={palette.background} stopOpacity={0} />
+            <Stop offset="48%" stopColor={pair.primary} stopOpacity={pOp * 0.42} />
+            <Stop offset="100%" stopColor={pair.primary} stopOpacity={0} />
           </RadialGradient>
-          <RadialGradient id={`gs_${uid}`} cx="74%" cy="18%" rx="52%" ry="52%">
+          <RadialGradient id={`gs_${uid}`} cx="84%" cy="22%" rx="62%" ry="38%">
             <Stop offset="0%" stopColor={pair.secondary} stopOpacity={sOp} />
-            <Stop offset="60%" stopColor={pair.secondary} stopOpacity={sOp * 0.22} />
-            <Stop offset="100%" stopColor={palette.background} stopOpacity={0} />
+            <Stop offset="52%" stopColor={pair.secondary} stopOpacity={sOp * 0.38} />
+            <Stop offset="100%" stopColor={pair.secondary} stopOpacity={0} />
+          </RadialGradient>
+          <RadialGradient id={`gl_${uid}`} cx="18%" cy="68%" rx="62%" ry="34%">
+            <Stop offset="0%" stopColor={pair.primary} stopOpacity={lOp} />
+            <Stop offset="55%" stopColor={pair.primary} stopOpacity={lOp * 0.3} />
+            <Stop offset="100%" stopColor={pair.primary} stopOpacity={0} />
           </RadialGradient>
         </Defs>
-        <Rect x="0" y="0" width="400" height="360" fill={`url(#gp_${uid})`} />
-        <Rect x="0" y="0" width="400" height="360" fill={`url(#gs_${uid})`} />
+        <Rect x="0" y="0" width="400" height="840" fill={`url(#gp_${uid})`} />
+        <Rect x="0" y="0" width="400" height="840" fill={`url(#gs_${uid})`} />
+        <Rect x="0" y="0" width="400" height="840" fill={`url(#gl_${uid})`} />
       </Svg>
     </View>
   );
@@ -49,7 +56,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 360,
+    bottom: 0,
     zIndex: 0,
   },
 });
