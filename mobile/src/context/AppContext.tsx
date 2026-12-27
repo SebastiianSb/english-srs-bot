@@ -45,6 +45,7 @@ export type ActiveModal =
   | { type: 'settings' }
   | { type: 'chart' }
   | { type: 'history' }
+  | { type: 'module'; command: SessionCommand }
   | { type: 'schedule'; item?: ScheduleItem }
   | { type: 'word'; term: string }
   | { type: 'grammar'; name: string; formula: string };
@@ -690,12 +691,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return state;
         }
         if (action === 'hint') {
-          showToast('Try starting with "Last year, I tried a shortcut that backfired when..."', 'info');
-          return state;
+          return {
+            ...state,
+            action_note: 'Hint: Try starting with "Last year, I tried a shortcut that backfired when..."',
+          };
         }
         if (action === 'peek_card') {
-          showToast('backfire (verb) — salir el tiro por la culata', 'info');
-          return state;
+          return {
+            ...state,
+            action_note: 'Reference card loaded (Demo preview).',
+            chat_history: [
+              ...state.chat_history,
+              {
+                id: Date.now(),
+                role: 'bot',
+                kind: 'hint',
+                title: 'Reference card',
+                text: 'Backfire — verb · /ˈbæk.faɪər/\nDefinition: Have the opposite and undesirable effect to what was intended.',
+                transcription: '',
+                sections: [
+                  {
+                    title: 'Backfire',
+                    body: 'Pronunciation: /ˈbæk.faɪər/\n\nSpanish meaning: ••••\n\nDefinition: Have the opposite and undesirable effect to what was intended.',
+                    quotes: [],
+                    spoiler_indices: [0],
+                  },
+                ],
+                spoilers: [{ label: 'Spanish meaning', text: 'Salir el tiro por la culata' }],
+                step: state.active_challenge?.step ?? 1,
+                total_steps: state.active_challenge?.total_steps ?? 4,
+                session_type: state.active_challenge?.session_type ?? 'nightly_review',
+                session_title: state.active_challenge?.session_title ?? 'Spaced review',
+                target_terms: state.active_challenge?.target_terms ?? [],
+                srs_updates: [],
+                habit_events: [],
+                has_audio: false,
+                audio_kind: '',
+                c1_upgrade_text: '',
+                time_label: 'Now',
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          };
         }
         showToast(`Demo action: ${action}`, 'info');
         return state;
@@ -710,7 +747,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (action === 'finish' || action === 'final_finish' || action === 'skip' || action === 'next') {
           setLastEvalBanner(null);
         }
-        if (nextState.action_note && action !== 'quiz' && action !== 'vquiz' && action !== 'flash_rate') {
+        if (
+          nextState.action_note &&
+          action !== 'quiz' &&
+          action !== 'vquiz' &&
+          action !== 'flash_rate' &&
+          action !== 'peek_card' &&
+          action !== 'hint'
+        ) {
           showToast(nextState.action_note.slice(0, 140), 'info');
         }
         return nextState;

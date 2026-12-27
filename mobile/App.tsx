@@ -25,6 +25,7 @@ import { FlashcardsModal } from './src/screens/FlashcardsModal';
 import { ModulesScreen } from './src/screens/ModulesScreen';
 import { ProgressScreen } from './src/screens/ProgressScreen';
 import { ReadScreen } from './src/screens/ReadScreen';
+import { ModuleWorkspaceModal } from './src/screens/ModuleWorkspaceModal';
 import { ScheduleEditorModal } from './src/screens/ScheduleEditorModal';
 import {
   ChartViewerModal,
@@ -156,6 +157,7 @@ function AppShell() {
         onRequestClose={closeModal}
       >
         {modal?.type === 'session' ? <ActiveSessionModal /> : null}
+        {modal?.type === 'module' ? <ModuleWorkspaceModal command={modal.command} /> : null}
         {modal?.type === 'flash' ? <FlashcardsModal /> : null}
         {modal?.type === 'vquiz' ? <VocabQuizModal /> : null}
         {modal?.type === 'settings' ? <SettingsModal /> : null}
@@ -163,10 +165,53 @@ function AppShell() {
         {modal?.type === 'history' ? <SessionHistoryModal /> : null}
         {modal?.type === 'schedule' ? <ScheduleEditorModal item={modal.item} /> : null}
         {modal?.type === 'word' ? <WordDetailModal term={modal.term} /> : null}
+
+        {/* Toast rendered inside full-screen modals so feedback is never hidden behind them */}
+        {toast ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.toastWrap,
+              {
+                top: insets.top + 10,
+                backgroundColor:
+                  toast.tone === 'success'
+                    ? palette.emerald
+                    : toast.tone === 'error'
+                      ? palette.coral
+                      : palette.surfaceElevated,
+                borderColor:
+                  toast.tone === 'success'
+                    ? palette.emeraldLip
+                    : toast.tone === 'error'
+                      ? palette.coralLip
+                      : palette.cobalt,
+                borderWidth: 1.5,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={3}
+              style={[
+                styles.toastText,
+                {
+                  color:
+                    toast.tone === 'info'
+                      ? palette.textPrimary
+                      : palette.isDark
+                        ? '#071226'
+                        : '#FFFFFF',
+                },
+              ]}
+            >
+              {toast.text}
+            </Text>
+          </View>
+        ) : null}
       </Modal>
 
-      {/* Crisp Solid Toast Banner */}
-      {toast ? (
+      {/* Toast on main tabs */}
+      {toast && !modal ? (
         <View
           pointerEvents="none"
           style={[
@@ -178,11 +223,31 @@ function AppShell() {
                   ? palette.emerald
                   : toast.tone === 'error'
                     ? palette.coral
-                    : palette.textPrimary,
+                    : palette.surfaceElevated,
+              borderColor:
+                toast.tone === 'success'
+                  ? palette.emeraldLip
+                  : toast.tone === 'error'
+                    ? palette.coralLip
+                    : palette.cobalt,
+              borderWidth: 1.5,
             },
           ]}
         >
-          <Text style={[styles.toastText, { color: toast.tone === 'info' && resolvedTheme === 'dark' ? '#0F172A' : '#FFFFFF' }]}>
+          <Text
+            numberOfLines={3}
+            style={[
+              styles.toastText,
+              {
+                color:
+                  toast.tone === 'info'
+                    ? palette.textPrimary
+                    : palette.isDark
+                      ? '#071226'
+                      : '#FFFFFF',
+              },
+            ]}
+          >
             {toast.text}
           </Text>
         </View>

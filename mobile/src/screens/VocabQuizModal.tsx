@@ -2,6 +2,7 @@ import { CheckCircle2, Trophy, XCircle } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   ConfettiBurst,
   PopScaleBadge,
@@ -17,7 +18,7 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
+import { MONO_FONT, RADIUS, SPACING, toSentenceCase } from '../theme/colors';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -37,9 +38,15 @@ export function VocabQuizModal() {
   const quiz = state.vocab_quiz;
   const finished = !quiz || quiz.finished;
 
-  const handlePick = async (optIdx: number) => {
-    if (!quiz || selectedOpt !== null || busyAction) return;
+  const handleSelectOption = (optIdx: number) => {
+    if (!quiz || feedbackNote || busyAction) return;
+    triggerHaptic('light');
+    playSfx('tap');
     setSelectedOpt(optIdx);
+  };
+
+  const handleConfirm = async () => {
+    if (!quiz || selectedOpt === null || feedbackNote || busyAction) return;
     const prevSnapshot = {
       title: quiz.title,
       mode: quiz.mode,
@@ -51,7 +58,7 @@ export function VocabQuizModal() {
       action: 'vquiz',
       quiz_id: quiz.quiz_id,
       q_idx: quiz.current_index,
-      opt_idx: optIdx,
+      opt_idx: selectedOpt,
     });
     const note = res?.action_note ?? '';
     const isOk = note.includes('✅');
@@ -169,6 +176,7 @@ export function VocabQuizModal() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top }]}>
+      <AmbientGlow tintKey={quiz.mode || 'quiz'} palette={palette} />
       <SessionTopBar
         progress={quiz.current_index / Math.max(1, quiz.total)}
         progressLabel={`${quiz.current_index + 1}/${quiz.total}`}
@@ -183,9 +191,9 @@ export function VocabQuizModal() {
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.metaRow}>
-          <BadgePill label={quiz.title} bg={palette.amberSoft} fg={palette.amberText} />
+          <BadgePill label={toSentenceCase(quiz.title)} bg={palette.amberSoft} fg={palette.amberText} />
           {quiz.question_kind ? (
-            <BadgePill label={quiz.question_kind} bg={palette.surfaceMuted} fg={palette.textSecondary} />
+            <BadgePill label={toSentenceCase(quiz.question_kind)} bg={palette.surfaceMuted} fg={palette.textSecondary} />
           ) : null}
           <BadgePill label={`Score ${quiz.score}`} bg={palette.emeraldSoft} fg={palette.emeraldText} mono />
         </View>
@@ -200,13 +208,13 @@ export function VocabQuizModal() {
             return (
               <Pressable
                 key={oi}
-                disabled={selectedOpt !== null || Boolean(busyAction)}
-                onPress={() => void handlePick(oi)}
+                disabled={Boolean(feedbackNote) || Boolean(busyAction)}
+                onPress={() => handleSelectOption(oi)}
                 style={[
                   styles.optCard,
                   {
                     backgroundColor: isPicked ? palette.cobaltSoft : palette.surface,
-                    borderColor: isPicked ? palette.cobalt : palette.border,
+                    borderColor: isPicked ? palette.cobaltText : palette.border,
                     borderBottomColor: isPicked ? palette.cobaltLip : palette.borderLip,
                   },
                 ]}
@@ -220,17 +228,33 @@ export function VocabQuizModal() {
                   <Text
                     style={[
                       styles.letterText,
-                      { color: isPicked ? '#FFFFFF' : palette.textPrimary },
+                      { color: isPicked ? palette.cyanOnSolid : palette.textPrimary },
                     ]}
                   >
                     {LETTERS[oi] ?? '?'}
                   </Text>
                 </View>
                 <Text style={[styles.optText, { color: palette.textPrimary }]}>{opt}</Text>
+                {isPicked ? (
+                  <CheckCircle2 size={18} color={palette.cobaltText} strokeWidth={2.6} />
+                ) : null}
               </Pressable>
             );
           })}
         </View>
+
+        {!feedbackNote ? (
+          <TactileButton
+            title="Confirm answer"
+            variant="primary"
+            fullWidth
+            disabled={selectedOpt === null}
+            loading={busyAction === 'action:vquiz'}
+            palette={palette}
+            style={{ marginTop: SPACING.sm }}
+            onPress={() => void handleConfirm()}
+          />
+        ) : null}
       </ScrollView>
 
       {feedbackNote ? (

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
 import {
   BadgePill,
@@ -111,9 +112,11 @@ export function TodayScreen() {
   const heroMod = heroCommand ? MODULE_BY_COMMAND[heroCommand] : null;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <AmbientGlow tintKey="today" palette={palette} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl
           refreshing={loading}
@@ -199,14 +202,14 @@ export function TodayScreen() {
         if (activeSession) {
           pendingCards.push({
             key: 'active-session',
-            eyebrow: 'ACTIVE SESSION',
+            eyebrow: 'Active session',
             title: activeSession.session_title,
             badge: `Step ${activeSession.step}/${activeSession.total_steps}`,
             subtitle: activeSession.target_terms.length
               ? `Target: ${activeSession.target_terms.join(', ')}`
               : 'Pick up right where you left off.',
             progress: activeSession.step / Math.max(1, activeSession.total_steps),
-            cta: 'Continue Session',
+            cta: 'Continue session',
             onPress: () => openModal({ type: 'session' }),
           });
         }
@@ -214,12 +217,12 @@ export function TodayScreen() {
         if (state.vocab_quiz && !state.vocab_quiz.finished && state.vocab_quiz.current_index < state.vocab_quiz.total) {
           pendingCards.push({
             key: 'pending-vquiz',
-            eyebrow: 'QUIZ PENDING',
-            title: state.vocab_quiz.title || 'Contextual Recall Quiz',
+            eyebrow: 'Quiz pending',
+            title: state.vocab_quiz.title || 'Contextual recall quiz',
             badge: `Q ${state.vocab_quiz.current_index + 1}/${state.vocab_quiz.total}`,
             subtitle: `Score so far: ${state.vocab_quiz.score} correct`,
             progress: state.vocab_quiz.current_index / Math.max(1, state.vocab_quiz.total),
-            cta: 'Resume Quiz',
+            cta: 'Resume quiz',
             onPress: () => openModal({ type: 'vquiz' }),
           });
         }
@@ -227,12 +230,12 @@ export function TodayScreen() {
         if (state.flash_session && !state.flash_session.finished && state.flash_session.current_index < state.flash_session.total) {
           pendingCards.push({
             key: 'pending-flash',
-            eyebrow: 'FLASHCARDS PENDING',
-            title: 'Lightning Flashcards',
+            eyebrow: 'Flashcards pending',
+            title: 'Lightning flashcards',
             badge: `${state.flash_session.current_index + 1}/${state.flash_session.total}`,
             subtitle: 'Tap to rate your queued recall cards.',
             progress: state.flash_session.current_index / Math.max(1, state.flash_session.total),
-            cta: 'Resume Flashcards',
+            cta: 'Resume flashcards',
             onPress: () => openModal({ type: 'flash' }),
           });
         }
@@ -240,12 +243,12 @@ export function TodayScreen() {
         if (state.reading_quiz && !state.reading_quiz.finished && state.reading_quiz.current_index < state.reading_quiz.total) {
           pendingCards.push({
             key: 'pending-rquiz',
-            eyebrow: 'READING QUIZ PENDING',
-            title: state.reading?.title || 'Context Reading Quiz',
+            eyebrow: 'Reading quiz pending',
+            title: state.reading?.title || 'Context reading quiz',
             badge: `Q ${state.reading_quiz.current_index + 1}/${state.reading_quiz.total}`,
             subtitle: 'Finish your reading comprehension check.',
             progress: state.reading_quiz.current_index / Math.max(1, state.reading_quiz.total),
-            cta: 'Open Reading',
+            cta: 'Open reading',
             onPress: () => setActiveTab('read'),
           });
         }
@@ -253,11 +256,11 @@ export function TodayScreen() {
         if (hasDueReviews && activeSession?.session_type !== 'nightly_review') {
           pendingCards.push({
             key: 'due-review',
-            eyebrow: 'DUE FOR REVIEW',
-            title: 'Spaced Review',
+            eyebrow: 'Due for review',
+            title: 'Spaced review',
             badge: `${state.due_today} due`,
             subtitle: 'Prioritized FSRS terms waiting for active recall.',
-            cta: 'Start Review',
+            cta: 'Start review',
             loading: busyAction === 'start:review',
             onPress: () => void startModule('review'),
           });
@@ -274,11 +277,11 @@ export function TodayScreen() {
               <View style={styles.compactHeroTop}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                   <View style={[styles.caughtUpIcon, { backgroundColor: palette.emerald }]}>
-                    <CheckCircle2 size={20} color="#FFFFFF" strokeWidth={2.6} />
+                    <CheckCircle2 size={20} color={palette.cyanOnSolid} strokeWidth={2.6} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.caughtUpEyebrow, { color: palette.emeraldText }]}>
-                      ALL CAUGHT UP · AL DÍA
+                      All caught up · Al día
                     </Text>
                     <Text numberOfLines={1} style={[styles.caughtUpTitle, { color: palette.textPrimary }]}>
                       Nothing pending right now
@@ -300,7 +303,7 @@ export function TodayScreen() {
                   loading={busyAction === `start:${heroCommand ?? 'review'}`}
                   palette={palette}
                   style={{ flex: 1 }}
-                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
+                  icon={<Play size={14} color={palette.cyanOnSolid} fill={palette.cyanOnSolid} />}
                   onPress={() => void startModule(heroCommand ?? 'review')}
                 />
                 <TactileButton
@@ -321,7 +324,7 @@ export function TodayScreen() {
           <View style={{ gap: SPACING.sm }}>
             <View style={styles.pendingHeaderRow}>
               <Text style={[styles.pendingHeaderLabel, { color: palette.textMuted }]}>
-                PENDING ({pendingCards.length})
+                Pending ({pendingCards.length})
               </Text>
               <Pressable
                 onPress={() => {
@@ -344,29 +347,61 @@ export function TodayScreen() {
               >
                 <View style={styles.compactHeroTop}>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.compactHeroLabel}>{card.eyebrow}</Text>
-                    <Text numberOfLines={1} style={styles.compactHeroTitle}>
+                    <Text
+                      style={[
+                        styles.compactHeroLabel,
+                        { color: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.85)' },
+                      ]}
+                    >
+                      {card.eyebrow}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.compactHeroTitle, { color: palette.cyanOnSolid }]}
+                    >
                       {card.title}
                     </Text>
                   </View>
-                  <BadgePill label={card.badge} bg="rgba(255,255,255,0.2)" fg="#FFFFFF" mono />
+                  <BadgePill
+                    label={card.badge}
+                    bg={palette.isDark ? 'rgba(7,18,38,0.16)' : 'rgba(255,255,255,0.22)'}
+                    fg={palette.cyanOnSolid}
+                    mono
+                  />
                 </View>
                 {card.subtitle ? (
-                  <Text numberOfLines={1} style={styles.compactHeroNote}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.compactHeroNote,
+                      { color: palette.isDark ? 'rgba(7,18,38,0.84)' : 'rgba(255,255,255,0.9)' },
+                    ]}
+                  >
                     {card.subtitle}
                   </Text>
                 ) : null}
                 {typeof card.progress === 'number' ? (
-                  <ProgressBar progress={card.progress} palette={palette} color="#FFFFFF" height={8} />
+                  <ProgressBar
+                    progress={card.progress}
+                    palette={palette}
+                    color={palette.cyanOnSolid}
+                    height={8}
+                  />
                 ) : null}
                 <TactileButton
                   title={card.cta}
-                  variant="success"
+                  variant={palette.isDark ? 'violet' : 'success'}
                   compact
                   fullWidth
                   loading={card.loading}
                   palette={palette}
-                  icon={<Play size={14} color="#FFFFFF" fill="#FFFFFF" />}
+                  icon={
+                    <Play
+                      size={14}
+                      color={palette.isDark ? '#FFFFFF' : palette.cyanOnSolid}
+                      fill={palette.isDark ? '#FFFFFF' : palette.cyanOnSolid}
+                    />
+                  }
                   onPress={card.onPress}
                 />
               </View>
@@ -483,7 +518,8 @@ export function TodayScreen() {
           );
         })}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

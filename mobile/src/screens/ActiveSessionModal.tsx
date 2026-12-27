@@ -4,10 +4,12 @@ import {
   Flag,
   History,
   Lightbulb,
+  Mic,
   Send,
   SkipForward,
   Sparkles,
   Trophy,
+  X,
   XCircle,
 } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -27,6 +29,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
 import { VoiceRecorderBar } from '../components/audio/VoiceRecorderBar';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   ConfettiBurst,
   PopScaleBadge,
@@ -43,10 +46,11 @@ import {
   triggerHaptic,
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
-import { MODULE_BY_COMMAND } from '../data/modules';
+import { resolveModuleBySessionType } from '../data/modules';
 import { playSfx } from '../services/soundEffects';
 import { loadSessionDraft, saveSessionDraft } from '../services/storage';
-import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
+import { MONO_FONT, RADIUS, SPACING, toSentenceCase } from '../theme/colors';
+import { ChatHistoryItem } from '../types/api';
 
 export function ActiveSessionModal() {
   const insets = useSafeAreaInsets();
@@ -68,6 +72,12 @@ export function ActiveSessionModal() {
   const [sendingKind, setSendingKind] = useState<'text' | 'audio' | null>(null);
   const [micPhase, setMicPhase] = useState<'idle' | 'recording' | 'preview'>('idle');
   const [shakeKey, setShakeKey] = useState(0);
+  const [helperSheet, setHelperSheet] = useState<{
+    kind: 'peek' | 'hint';
+    title: string;
+    item?: ChatHistoryItem;
+    fallbackText?: string;
+  } | null>(null);
   const pulseAnim = useRef(new Animated.Value(0.35)).current;
 
   useEffect(() => {
@@ -84,9 +94,34 @@ export function ActiveSessionModal() {
   }, [draft]);
 
   const active = state.active_challenge;
-  const modSpec = active ? MODULE_BY_COMMAND[active.session_type] : undefined;
+  const modSpec = active ? resolveModuleBySessionType(active.session_type) : undefined;
   const isVoiceFirst = Boolean(modSpec?.voiceFirst);
   const sending = busyAction === 'reply';
+
+  const handleOpenHelper = async (action: 'hint' | 'peek_card') => {
+    if (busyAction) return;
+    triggerHaptic('light');
+    playSfx('tap');
+    const prevLen = state.chat_history.length;
+    const res = await runAction({ action });
+    if (!res) return;
+    const latestChat = res.chat_history.length > prevLen
+      ? res.chat_history[res.chat_history.length - 1]
+      : [...res.chat_history].reverse().find((c) => c.kind === 'hint');
+    if (latestChat) {
+      setHelperSheet({
+        kind: action === 'peek_card' ? 'peek' : 'hint',
+        title: action === 'peek_card' ? 'Reference card' : 'Tutor hint',
+        item: latestChat,
+      });
+    } else if (res.action_note) {
+      setHelperSheet({
+        kind: action === 'peek_card' ? 'peek' : 'hint',
+        title: action === 'peek_card' ? 'Reference card' : 'Tutor hint',
+        fallbackText: res.action_note,
+      });
+    }
+  };
 
   useEffect(() => {
     if (!sending) {
@@ -198,7 +233,7 @@ export function ActiveSessionModal() {
                 >
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                     <BadgePill
-                      label={item.role === 'user' ? 'YOU' : item.title || item.kind.toUpperCase()}
+                      label={item.role === 'user' ? 'You' : toSentenceCase(item.title || item.kind)}
                       bg={item.role === 'user' ? palette.cobaltSoft : palette.surfaceMuted}
                       fg={item.role === 'user' ? palette.cobaltText : palette.textSecondary}
                     />
@@ -246,6 +281,7 @@ export function ActiveSessionModal() {
       style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <AmbientGlow tintKey={modSpec?.command ?? active?.session_type ?? 'review'} palette={palette} />
       <SessionTopBar
         progress={progress}
         progressLabel={active ? `${active.step}/${active.total_steps}` : 'Done'}
@@ -291,13 +327,16 @@ export function ActiveSessionModal() {
             {/* Session Title + Badges */}
             <View style={styles.sessionMeta}>
               <BadgePill
-                label={active.session_title}
+                label={toSentenceCase(active.session_title)}
                 bg={isVoiceFirst ? palette.emeraldSoft : palette.cobaltSoft}
                 fg={isVoiceFirst ? palette.emeraldText : palette.cobaltText}
               />
+              {isVoiceFirst ? (
+                <BadgePill label="Speaking studio" bg={palette.emeraldSoft} fg={palette.emeraldText} />
+              ) : null}
               <RegisterBadge text={registerHint} palette={palette} />
               {active.focus_rule ? (
-                <BadgePill label={active.focus_rule} bg={palette.violetSoft} fg={palette.violetText} />
+                <BadgePill label={toSentenceCase(active.focus_rule)} bg={palette.violetSoft} fg={palette.violetText} />
               ) : null}
             </View>
 
@@ -308,7 +347,7 @@ export function ActiveSessionModal() {
                   {active.target_terms.map((t) => (
                     <BadgePill
                       key={t}
-                      label={t.toUpperCase()}
+                      label={toSentenceCase(t)}
                       bg={palette.surface}
                       fg={palette.textPrimary}
                       mono
@@ -317,13 +356,32 @@ export function ActiveSessionModal() {
                 </View>
                 {active.has_audio ? (
                   <AudioPlayChip
-                    label={active.audio_kind === 'challenge' ? 'Play Model' : 'Pronounce'}
+                    label={active.audio_kind === 'challenge' ? 'Play model' : 'Pronounce'}
                     kind={active.audio_kind === 'challenge' ? 'challenge' : 'pronounce'}
                     palette={palette}
                     accentColor={palette.emerald}
                   />
                 ) : null}
               </View>
+            ) : null}
+
+            {/* Dedicated Voice-First Model Audio Banner */}
+            {isVoiceFirst && active.has_audio ? (
+              <TactileCard palette={palette} accentColor={palette.emerald} padding={SPACING.md}>
+                <View style={styles.speakingStudioRow}>
+                  <View style={[styles.speakingStudioIcon, { backgroundColor: palette.emeraldSoft }]}>
+                    <Mic size={19} color={palette.emeraldText} strokeWidth={2.5} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.speakingStudioTitle, { color: palette.textPrimary }]}>
+                      Listen, then record your voice
+                    </Text>
+                    <Text style={[styles.speakingStudioSub, { color: palette.textSecondary }]}>
+                      Azure scores pronunciation, fluency & phonemes.
+                    </Text>
+                  </View>
+                </View>
+              </TactileCard>
             ) : null}
 
             {/* Step 6→7 Optional Combined Checkpoint */}
@@ -334,7 +392,7 @@ export function ActiveSessionModal() {
                 lipColor={palette.emeraldLip}
               >
                 <View style={{ gap: SPACING.md }}>
-                  <BadgePill label="STEP 6 CHECKPOINT" bg={palette.emeraldSoft} fg={palette.emeraldText} />
+                  <BadgePill label="Step 6 checkpoint" bg={palette.emeraldSoft} fg={palette.emeraldText} />
                   <Text style={[styles.checkpointTitle, { color: palette.textPrimary }]}>
                     Ready for the Combined Step 7 Bonus?
                   </Text>
@@ -373,32 +431,38 @@ export function ActiveSessionModal() {
               </TactileCard>
             )}
 
-            {/* Utility Controls: Hint / Peek Card / Next / Finish */}
+            {/* Utility Controls: Hint / Peek card / Next / Finish */}
             {!active.awaiting_final_choice ? (
               <View style={styles.helperRow}>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Hint"
                   disabled={Boolean(busyAction)}
-                  onPress={() => {
-                    triggerHaptic('light');
-                    void runAction({ action: 'hint' });
-                  }}
+                  onPress={() => void handleOpenHelper('hint')}
                   style={[styles.helperBtn, { backgroundColor: palette.amberSoft, borderColor: palette.amber }]}
                 >
-                  <Lightbulb size={15} color={palette.amberText} strokeWidth={2.5} />
+                  {busyAction === 'action:hint' ? (
+                    <ActivityIndicator size="small" color={palette.amberText} />
+                  ) : (
+                    <Lightbulb size={15} color={palette.amberText} strokeWidth={2.5} />
+                  )}
                   <Text style={[styles.helperText, { color: palette.amberText }]}>Hint</Text>
                 </Pressable>
 
                 {active.has_hidden_card ? (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Peek card"
                     disabled={Boolean(busyAction)}
-                    onPress={() => {
-                      triggerHaptic('light');
-                      void runAction({ action: 'peek_card' });
-                    }}
+                    onPress={() => void handleOpenHelper('peek_card')}
                     style={[styles.helperBtn, { backgroundColor: palette.cobaltSoft, borderColor: palette.cobalt }]}
                   >
-                    <Eye size={15} color={palette.cobaltText} strokeWidth={2.5} />
-                    <Text style={[styles.helperText, { color: palette.cobaltText }]}>Peek Card</Text>
+                    {busyAction === 'action:peek_card' ? (
+                      <ActivityIndicator size="small" color={palette.cobaltText} />
+                    ) : (
+                      <Eye size={15} color={palette.cobaltText} strokeWidth={2.5} />
+                    )}
+                    <Text style={[styles.helperText, { color: palette.cobaltText }]}>Peek card</Text>
                   </Pressable>
                 ) : null}
 
@@ -453,6 +517,66 @@ export function ActiveSessionModal() {
 
       {/* Confetti celebration overlay on Workout Completion */}
       <ConfettiBurst triggerKey={Boolean(lastEvalBanner?.completed)} />
+
+      {/* In-Session Peek Card / Hint Sheet (never hidden behind full-screen modal!) */}
+      {helperSheet ? (
+        <View style={[styles.helperOverlay, { backgroundColor: palette.overlay }]}>
+          <Pressable
+            style={{ flex: 1 }}
+            onPress={() => setHelperSheet(null)}
+          />
+          <SlideUpEntrance triggerKey={helperSheet.title + (helperSheet.item?.id ?? '')}>
+            <View
+              style={[
+                styles.helperSheetCard,
+                {
+                  backgroundColor: palette.surface,
+                  borderTopColor: helperSheet.kind === 'peek' ? palette.cobalt : palette.amber,
+                  paddingBottom: Math.max(SPACING.xl, insets.bottom + 12),
+                },
+              ]}
+            >
+              <View style={styles.helperSheetHeader}>
+                <BadgePill
+                  label={helperSheet.title}
+                  bg={helperSheet.kind === 'peek' ? palette.cobaltSoft : palette.amberSoft}
+                  fg={helperSheet.kind === 'peek' ? palette.cobaltText : palette.amberText}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close reference card"
+                  onPress={() => setHelperSheet(null)}
+                  style={[styles.helperCloseBtn, { backgroundColor: palette.surfaceMuted }]}
+                >
+                  <X size={18} color={palette.textPrimary} strokeWidth={2.5} />
+                </Pressable>
+              </View>
+              <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                {helperSheet.item ? (
+                  <StructuredContent
+                    sections={helperSheet.item.sections}
+                    spoilers={helperSheet.item.spoilers}
+                    palette={palette}
+                  />
+                ) : (
+                  <Text style={[styles.helperFallbackText, { color: palette.textPrimary }]}>
+                    {helperSheet.fallbackText}
+                  </Text>
+                )}
+              </ScrollView>
+              <TactileButton
+                title="Close"
+                variant="secondary"
+                compact
+                fullWidth
+                palette={palette}
+                style={{ marginTop: SPACING.md }}
+                onPress={() => setHelperSheet(null)}
+              />
+            </View>
+          </SlideUpEntrance>
+        </View>
+      ) : null}
 
       {/* Bottom Evaluation Result Sheet (Duolingo-style Slide-Up Banner) */}
       {lastEvalBanner ? (
@@ -901,5 +1025,60 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     textAlign: 'center',
     lineHeight: 21,
+  },
+  speakingStudioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm + 2,
+  },
+  speakingStudioIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speakingStudioTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  speakingStudioSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16.5,
+  },
+  helperOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 40,
+    justifyContent: 'flex-end',
+  },
+  helperSheetCard: {
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    borderTopWidth: 3.5,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.lg,
+  },
+  helperSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.md,
+  },
+  helperCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  helperFallbackText: {
+    fontSize: 14.5,
+    lineHeight: 21,
+    fontWeight: '600',
   },
 });

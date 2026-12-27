@@ -2,6 +2,7 @@ import { RotateCw, Trophy } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import { ConfettiBurst, PopScaleBadge } from '../components/ui/MotionEffects';
 import {
   BadgePill,
@@ -21,7 +23,7 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, Palette, RADIUS, SPACING } from '../theme/colors';
+import { MONO_FONT, Palette, RADIUS, SPACING, toSentenceCase } from '../theme/colors';
 
 /**
  * Parses lightweight inline Telegram HTML tags (<b>, <u>, <i>) inside flashcard
@@ -94,28 +96,29 @@ export function FlashcardsModal() {
     playSfx('flip');
     const next = !flipped;
     setFlipped(next);
-    Animated.spring(flipAnim, {
+    // Smooth non-overshooting 2D flip (scaleX) — zero 3D tilt/flicker on iOS & Android
+    Animated.timing(flipAnim, {
       toValue: next ? 1 : 0,
-      friction: 8,
-      tension: 65,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
   };
 
-  const frontRotate = flipAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '180deg'],
+  const frontScaleX = flipAnim.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [1, 0.02, 0.02],
   });
-  const backRotate = flipAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['180deg', '360deg'],
+  const backScaleX = flipAnim.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [0.02, 0.02, 1],
   });
   const frontOpacity = flipAnim.interpolate({
-    inputRange: [0, 0.45, 0.5, 1],
+    inputRange: [0, 0.48, 0.5, 1],
     outputRange: [1, 1, 0, 0],
   });
   const backOpacity = flipAnim.interpolate({
-    inputRange: [0, 0.5, 0.55, 1],
+    inputRange: [0, 0.5, 0.52, 1],
     outputRange: [0, 0, 1, 1],
   });
 
@@ -204,6 +207,22 @@ export function FlashcardsModal() {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const normalizedExamples = (Array.isArray(card.examples) ? card.examples : [])
+    .slice(0, 2)
+    .map((ex: unknown) => {
+      if (typeof ex === 'string') return { form: 'Example', sentence: ex };
+      if (ex && typeof ex === 'object') {
+        const rec = ex as { form?: string; sentence?: string; example?: string };
+        return {
+          form: rec.form || 'Example',
+          sentence: rec.sentence || rec.example || '',
+        };
+      }
+      return { form: '', sentence: '' };
+    })
+    .filter((e) => e.sentence.trim().length > 0);
+  const contextText = card.context || card.primary_context || '';
+
   return (
     <View
       style={[
@@ -215,6 +234,7 @@ export function FlashcardsModal() {
         },
       ]}
     >
+      <AmbientGlow tintKey="flash" palette={palette} />
       <SessionTopBar
         progress={idx / Math.max(1, total)}
         progressLabel={`${idx + 1}/${total}`}
@@ -250,26 +270,26 @@ export function FlashcardsModal() {
                 borderBottomColor: palette.borderLip,
                 opacity: frontOpacity,
                 zIndex: flipped ? 1 : 2,
-                transform: [{ perspective: 1200 }, { rotateY: frontRotate }],
+                transform: [{ scaleX: frontScaleX }],
               },
             ]}
           >
             <Pressable onPress={toggleFlip} style={styles.frontFill}>
               <View style={styles.faceTop}>
                 <BadgePill
-                  label={(card.type || 'expression').toUpperCase()}
+                  label={toSentenceCase(card.type || 'expression')}
                   bg={palette.amberSoft}
                   fg={palette.amberText}
                 />
                 {card.is_leech ? (
-                  <BadgePill label="LEECH" bg={palette.coralSoft} fg={palette.coralText} />
+                  <BadgePill label="Leech" bg={palette.coralSoft} fg={palette.coralText} />
                 ) : (
                   <BadgePill label={`${card.interval_days}d`} bg={palette.surfaceMuted} fg={palette.textSecondary} mono />
                 )}
               </View>
 
               <View style={styles.frontCenter}>
-                <Text style={[styles.termTitle, { color: palette.textPrimary }]}>{card.term}</Text>
+                <Text style={[styles.termTitle, { color: palette.textPrimary }]}>{toSentenceCase(card.term)}</Text>
                 {card.pronunciation ? (
                   <View style={[styles.ipaPill, { backgroundColor: palette.cobaltSoft }]}>
                     <Text style={[styles.ipa, { color: palette.cobaltText }]}>{card.pronunciation}</Text>
@@ -308,7 +328,7 @@ export function FlashcardsModal() {
                 padding: 0,
                 opacity: backOpacity,
                 zIndex: flipped ? 2 : 1,
-                transform: [{ perspective: 1200 }, { rotateY: backRotate }],
+                transform: [{ scaleX: backScaleX }],
               },
             ]}
           >
@@ -321,12 +341,12 @@ export function FlashcardsModal() {
               <View style={{ flex: 1, gap: 4 }}>
                 <View style={styles.backTitleRow}>
                   <Text numberOfLines={2} style={[styles.backTerm, { color: palette.textPrimary }]}>
-                    {card.term}
+                    {toSentenceCase(card.term)}
                   </Text>
                 </View>
                 <View style={styles.backMetaRow}>
                   {card.type ? (
-                    <BadgePill label={card.type.toUpperCase()} bg={palette.amberSoft} fg={palette.amberText} />
+                    <BadgePill label={toSentenceCase(card.type)} bg={palette.amberSoft} fg={palette.amberText} />
                   ) : null}
                   {card.pronunciation ? (
                     <Text style={[styles.backIpa, { color: palette.cobaltText }]}>{card.pronunciation}</Text>
@@ -346,21 +366,32 @@ export function FlashcardsModal() {
             >
               {/* Spanish Meaning Strip */}
               <View style={[styles.meaningStrip, { backgroundColor: palette.cobaltSoft, borderLeftColor: palette.cobalt }]}>
-                <Text style={[styles.miniLabel, { color: palette.cobaltText }]}>SPANISH MEANING</Text>
+                <Text style={[styles.miniLabel, { color: palette.cobaltText }]}>Spanish meaning</Text>
                 <Text style={[styles.meaningText, { color: palette.textPrimary }]}>{card.meaning || '—'}</Text>
               </View>
 
               {/* English Definition */}
               {card.definition ? (
-                <Text style={[styles.defText, { color: palette.textSecondary }]}>
-                  {card.definition}
-                </Text>
+                <View style={styles.infoBlock}>
+                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>Definition</Text>
+                  <Text style={[styles.defText, { color: palette.textSecondary }]}>
+                    {card.definition}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Context Slot (uniform across all cards) */}
+              {contextText ? (
+                <View style={styles.infoBlock}>
+                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>Context</Text>
+                  <Text style={[styles.defText, { color: palette.textSecondary }]}>{contextText}</Text>
+                </View>
               ) : null}
 
               {/* Collocations as clean chips */}
               {collocationItems.length > 0 ? (
                 <View style={styles.infoBlock}>
-                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>COLLOCATIONS</Text>
+                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>Collocations</Text>
                   <View style={styles.collocWrap}>
                     {collocationItems.map((col, ci) => (
                       <View
@@ -378,11 +409,11 @@ export function FlashcardsModal() {
               ) : null}
 
               {/* Examples with rich HTML tag parsing & crisp pill tags */}
-              {card.examples.slice(0, 2).length > 0 ? (
+              {normalizedExamples.length > 0 ? (
                 <View style={styles.infoBlock}>
-                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>EXAMPLES</Text>
+                  <Text style={[styles.miniLabel, { color: palette.textMuted }]}>Examples</Text>
                   <View style={{ gap: SPACING.sm }}>
-                    {card.examples.slice(0, 2).map((ex, ei) => (
+                    {normalizedExamples.map((ex, ei) => (
                       <View
                         key={ei}
                         style={[
@@ -429,10 +460,42 @@ export function FlashcardsModal() {
             <View style={styles.ratingGrid}>
               {(
                 [
-                  { rating: 1 as const, label: 'Again', sub: '<1d', bg: palette.coral, lip: palette.coralLip },
-                  { rating: 2 as const, label: 'Hard', sub: 'Soon', bg: palette.amber, lip: palette.amberLip },
-                  { rating: 3 as const, label: 'Good', sub: 'Normal', bg: palette.emerald, lip: palette.emeraldLip },
-                  { rating: 4 as const, label: 'Easy', sub: 'Later', bg: palette.sky, lip: palette.skyLip },
+                  {
+                    rating: 1 as const,
+                    label: 'Again',
+                    sub: '<1d',
+                    bg: palette.coral,
+                    lip: palette.coralLip,
+                    fg: '#FFFFFF',
+                    subFg: 'rgba(255,255,255,0.88)',
+                  },
+                  {
+                    rating: 2 as const,
+                    label: 'Hard',
+                    sub: 'Soon',
+                    bg: palette.amber,
+                    lip: palette.amberLip,
+                    fg: palette.isDark ? '#071226' : '#0A0E27',
+                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(10,14,39,0.76)',
+                  },
+                  {
+                    rating: 3 as const,
+                    label: 'Good',
+                    sub: 'Normal',
+                    bg: palette.emerald,
+                    lip: palette.emeraldLip,
+                    fg: palette.cyanOnSolid,
+                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.88)',
+                  },
+                  {
+                    rating: 4 as const,
+                    label: 'Easy',
+                    sub: 'Later',
+                    bg: palette.sky,
+                    lip: palette.skyLip,
+                    fg: palette.cyanOnSolid,
+                    subFg: palette.isDark ? 'rgba(7,18,38,0.78)' : 'rgba(255,255,255,0.88)',
+                  },
                 ]
               ).map((btn) => (
                 <Pressable
@@ -450,8 +513,8 @@ export function FlashcardsModal() {
                     },
                   ]}
                 >
-                  <Text style={styles.rateLabel}>{btn.label}</Text>
-                  <Text style={styles.rateSub}>{btn.sub}</Text>
+                  <Text style={[styles.rateLabel, { color: btn.fg }]}>{btn.label}</Text>
+                  <Text style={[styles.rateSub, { color: btn.subFg }]}>{btn.sub}</Text>
                 </Pressable>
               ))}
             </View>

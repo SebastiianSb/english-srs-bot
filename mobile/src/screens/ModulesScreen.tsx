@@ -1,5 +1,6 @@
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import React from 'react';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   BadgePill,
   CategoryTile,
@@ -7,22 +8,24 @@ import {
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
 import { MODULE_CATEGORIES, PRACTICE_MODULES } from '../data/modules';
-import { RADIUS, SPACING, getCategoryTone } from '../theme/colors';
+import { RADIUS, SPACING, getCategoryTone, toSentenceCase } from '../theme/colors';
 
 export function ModulesScreen() {
-  const { palette, busyAction, startModule, state, openModal } = useApp();
+  const { palette, state, openModal } = useApp();
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <AmbientGlow tintKey="modules" palette={palette} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.header}>
-        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>ALL 20 MODES</Text>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>Practice Modules</Text>
+        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>All 20 modes</Text>
+        <Text style={[styles.title, { color: palette.textPrimary }]}>Practice modules</Text>
         <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-          Every drill opens in its own dedicated workspace.
+          Open any module’s space first — start only when you decide.
         </Text>
       </View>
 
@@ -35,9 +38,9 @@ export function ModulesScreen() {
         >
           <View style={styles.resumeRow}>
             <View style={{ flex: 1, gap: 2 }}>
-              <BadgePill label="IN PROGRESS" bg={palette.cobaltSoft} fg={palette.cobaltText} />
+              <BadgePill label="In progress" bg={palette.cobaltSoft} fg={palette.cobaltText} />
               <Text style={[styles.resumeTitle, { color: palette.textPrimary }]}>
-                {state.active_challenge.session_title}
+                {toSentenceCase(state.active_challenge.session_title)}
               </Text>
               <Text style={[styles.resumeSub, { color: palette.textSecondary }]}>
                 Step {state.active_challenge.step} of {state.active_challenge.total_steps} · Tap to resume
@@ -62,43 +65,37 @@ export function ModulesScreen() {
             </View>
 
             <View style={styles.grid}>
-              {items.map((mod) => {
-                const isBusy = busyAction === `start:${mod.command}`;
-                return (
-                  <TactileCard
-                    key={mod.command}
-                    palette={palette}
-                    padding={SPACING.md}
-                    style={styles.gridItem}
-                    onPress={() => void startModule(mod.command)}
-                  >
-                    <View style={styles.tileTop}>
-                      <CategoryTile
-                        category={mod.category}
-                        icon={mod.icon}
-                        palette={palette}
-                        size={44}
-                      />
-                      {isBusy ? (
-                        <ActivityIndicator size="small" color={tone.solid} />
-                      ) : (
-                        <BadgePill label={mod.badge} bg={tone.soft} fg={tone.text} />
-                      )}
-                    </View>
-                    <Text numberOfLines={1} style={[styles.modTitle, { color: palette.textPrimary }]}>
-                      {mod.title}
-                    </Text>
-                    <Text numberOfLines={2} style={[styles.modSub, { color: palette.textSecondary }]}>
-                      {mod.subtitle}
-                    </Text>
-                  </TactileCard>
-                );
-              })}
+              {items.map((mod) => (
+                <TactileCard
+                  key={mod.command}
+                  palette={palette}
+                  padding={SPACING.md}
+                  style={styles.gridItem}
+                  onPress={() => openModal({ type: 'module', command: mod.command })}
+                >
+                  <View style={styles.tileTop}>
+                    <CategoryTile
+                      category={mod.category}
+                      icon={mod.icon}
+                      palette={palette}
+                      size={44}
+                    />
+                    <BadgePill label={toSentenceCase(mod.badge)} bg={tone.soft} fg={tone.text} />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.modTitle, { color: palette.textPrimary }]}>
+                    {toSentenceCase(mod.title)}
+                  </Text>
+                  <Text numberOfLines={2} style={[styles.modSub, { color: palette.textSecondary }]}>
+                    {mod.subtitle}
+                  </Text>
+                </TactileCard>
+              ))}
             </View>
           </View>
         );
       })}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

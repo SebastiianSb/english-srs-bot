@@ -68,6 +68,7 @@ import {
   RADIUS,
   SPACING,
   getCategoryTone,
+  toSentenceCase,
 } from '../../theme/colors';
 import { ContentSection, SpoilerItem } from '../../types/api';
 
@@ -131,22 +132,22 @@ export function TactileButton({
   const scheme = (() => {
     switch (variant) {
       case 'success':
-        return { bg: palette.emerald, lip: palette.emeraldLip, fg: '#FFFFFF', border: palette.emeraldLip };
+        return { bg: palette.emerald, lip: palette.emeraldLip, fg: palette.cyanOnSolid, border: palette.emeraldLip };
       case 'amber':
-        return { bg: palette.amber, lip: palette.amberLip, fg: '#FFFFFF', border: palette.amberLip };
+        return { bg: palette.amber, lip: palette.amberLip, fg: palette.isDark ? '#071226' : '#0A0E27', border: palette.amberLip };
       case 'coral':
         return { bg: palette.coral, lip: palette.coralLip, fg: '#FFFFFF', border: palette.coralLip };
       case 'violet':
         return { bg: palette.violet, lip: palette.violetLip, fg: '#FFFFFF', border: palette.violetLip };
       case 'sky':
-        return { bg: palette.sky, lip: palette.skyLip, fg: '#FFFFFF', border: palette.skyLip };
+        return { bg: palette.sky, lip: palette.skyLip, fg: palette.cyanOnSolid, border: palette.skyLip };
       case 'secondary':
         return { bg: palette.surface, lip: palette.borderLip, fg: palette.textPrimary, border: palette.border };
       case 'ghost':
         return { bg: 'transparent', lip: 'transparent', fg: palette.textSecondary, border: 'transparent' };
       case 'primary':
       default:
-        return { bg: palette.cobalt, lip: palette.cobaltLip, fg: '#FFFFFF', border: palette.cobaltLip };
+        return { bg: palette.cobalt, lip: palette.cobaltLip, fg: palette.cyanOnSolid, border: palette.cobaltLip };
     }
   })();
 
@@ -479,7 +480,7 @@ export function SpoilerReveal({
             { color: revealed ? palette.cobaltText : palette.textSecondary },
           ]}
         >
-          {revealed ? label.toUpperCase() : `TAP TO REVEAL ${label.toUpperCase()}`}
+          {revealed ? toSentenceCase(label) : `Tap to reveal ${label.toLowerCase()}`}
         </Text>
       </View>
       {revealed ? (
@@ -546,7 +547,7 @@ export function SessionTopBar({
 }
 
 const RAW_EMOJI_PREFIX_RE =
-  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀•·\-─=]+/u;
+  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀📐📏•·\-─=]+/u;
 
 function stripLeadingDecor(raw: string): string {
   return raw.replace(RAW_EMOJI_PREFIX_RE, '').replace(/^[\s:]+/, '').trim();
@@ -905,14 +906,41 @@ function parseNativeSectionBlocks(
       continue;
     }
 
-    if (upper.startsWith('GRAMMAR BONUS')) {
+    if (
+      upper.startsWith('GRAMMAR BONUS') ||
+      upper.startsWith('SUGGESTED GRAMMAR') ||
+      upper.startsWith('GRAMMAR EXAMPLES')
+    ) {
       inGrammar = true;
-      const rest = para
+      const linesInPara = para
         .split(/\n+/)
-        .slice(1)
         .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
         .filter(Boolean);
-      if (rest.length) grammarLines.push(...rest);
+      const firstClean = stripLeadingDecor(linesInPara[0] || '');
+      // Keep inline value after colon on the header line (e.g. "SUGGESTED GRAMMAR (...): MIXED CONDITIONALS (If + ...)")
+      const afterColonMatch = firstClean.match(/^(?:SUGGESTED GRAMMAR|GRAMMAR BONUS)(?:\s*\([^)]*\))?\s*:\s*(.+)$/i);
+      if (afterColonMatch && afterColonMatch[1].trim()) {
+        grammarLines.push(`Structure: ${afterColonMatch[1].trim()}`);
+      }
+      if (linesInPara.length > 1) {
+        grammarLines.push(...linesInPara.slice(1));
+      }
+      continue;
+    }
+
+    if (
+      upper.startsWith('HOW IT WORKS:') ||
+      upper.startsWith('EASY STARTER') ||
+      upper.startsWith('KEY RULE:') ||
+      upper.startsWith('DE QUÉ TRATA:') ||
+      upper.startsWith('DE QUE TRATA:')
+    ) {
+      inGrammar = true;
+      const gLines = para
+        .split(/\n+/)
+        .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
+        .filter(Boolean);
+      grammarLines.push(...gLines);
       continue;
     }
 
@@ -921,7 +949,14 @@ function parseNativeSectionBlocks(
         .split(/\n+/)
         .map((l) => l.replace(/^[•·\-]\s*/, '').trim())
         .filter(Boolean);
-      if (gCandidates.every((c) => /^(Structure|Formula|Starter|Example|De qu[eé] trata|Key rule|Explanation|Tip)/i.test(c) || para.startsWith('•'))) {
+      if (
+        gCandidates.every(
+          (c) =>
+            /^(Structure|Formula|Starter|Easy starter|Example|How it works|De qu[eé] trata|Key rule|Explanation|Tip)/i.test(
+              stripLeadingDecor(c),
+            ) || para.startsWith('•'),
+        )
+      ) {
         grammarLines.push(...gCandidates);
         continue;
       }
@@ -1003,16 +1038,24 @@ function parseGrammarBonusFields(lines: string[]): {
   const extras: string[] = [];
 
   for (const raw of lines) {
-    const clean = raw.replace(/^[•·\-]\s*/, '').trim();
+    const clean = stripLeadingDecor(raw.replace(/^[•·\-]\s*/, '').trim());
     if (!clean) continue;
     if (/^structure\s*:/i.test(clean)) {
-      structure = clean.replace(/^structure\s*:\s*/i, '').trim();
+      const val = clean.replace(/^structure\s*:\s*/i, '').trim();
+      // Split inline formula if formatted as "Name (If + ...)"
+      if (!formula && val.includes('(') && val.endsWith(')')) {
+        const parenIdx = val.indexOf('(');
+        structure = val.slice(0, parenIdx).trim();
+        formula = val.slice(parenIdx + 1, -1).trim();
+      } else {
+        structure = val;
+      }
     } else if (/^formula\s*:/i.test(clean)) {
       formula = clean.replace(/^formula\s*:\s*/i, '').trim();
-    } else if (/^starter\s*:/i.test(clean)) {
-      starter = clean.replace(/^starter\s*:\s*/i, '').trim();
-    } else if (/^key rule\s*:/i.test(clean)) {
-      keyRule = clean.replace(/^key rule\s*:\s*/i, '').trim();
+    } else if (/^(?:easy\s+)?starter(?:\s*\([^)]*\))?\s*:/i.test(clean)) {
+      starter = clean.replace(/^(?:easy\s+)?starter(?:\s*\([^)]*\))?\s*:\s*/i, '').trim();
+    } else if (/^(?:key rule|how it works)\s*:/i.test(clean)) {
+      keyRule = clean.replace(/^(?:key rule|how it works)\s*:\s*/i, '').trim();
     } else if (/^de qu[eé] trata\s*:/i.test(clean)) {
       spanishTip = clean.replace(/^de qu[eé] trata\s*:\s*/i, '').trim();
     } else {
@@ -1054,7 +1097,7 @@ function GrammarBonusCard({
         <View style={[styles.grammarBadgeIcon, { backgroundColor: palette.violet }]}>
           <Sparkles size={12} color="#FFFFFF" strokeWidth={2.6} />
         </View>
-        <Text style={[styles.grammarEyebrow, { color: palette.violetText }]}>GRAMMAR BONUS</Text>
+        <Text style={[styles.grammarEyebrow, { color: palette.violetText }]}>Grammar bonus</Text>
         <View style={[styles.grammarOptionalPill, { backgroundColor: palette.surface }]}>
           <Text style={[styles.grammarOptionalText, { color: palette.violetText }]}>Optional</Text>
         </View>
@@ -1063,21 +1106,21 @@ function GrammarBonusCard({
       {/* Structure Title */}
       {structure ? (
         <Text style={[styles.grammarStructureTitle, { color: palette.textPrimary }]}>
-          {structure}
+          {toSentenceCase(structure)}
         </Text>
       ) : null}
 
       {/* Formula & Starter Clean Inset Strips */}
       {formula ? (
         <View style={[styles.grammarStrip, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>FORMULA</Text>
+          <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>Formula</Text>
           <Text style={[styles.grammarFormulaText, { color: palette.textPrimary }]}>{formula}</Text>
         </View>
       ) : null}
 
       {starter ? (
         <View style={[styles.grammarStrip, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <Text style={[styles.grammarStripLabel, { color: palette.emeraldText }]}>STARTER</Text>
+          <Text style={[styles.grammarStripLabel, { color: palette.emeraldText }]}>Starter</Text>
           <Text style={[styles.grammarStarterText, { color: palette.textPrimary }]}>{starter}</Text>
         </View>
       ) : null}
@@ -1121,13 +1164,13 @@ function GrammarBonusCard({
             <View style={{ gap: SPACING.xs + 2, marginTop: SPACING.xs + 2 }}>
               {keyRule ? (
                 <View style={[styles.grammarDetailBlock, { backgroundColor: palette.surface, borderLeftColor: palette.violet }]}>
-                  <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>KEY RULE</Text>
+                  <Text style={[styles.grammarStripLabel, { color: palette.violetText }]}>Key rule</Text>
                   <Text style={[styles.grammarDetailText, { color: palette.textPrimary }]}>{keyRule}</Text>
                 </View>
               ) : null}
               {spanishTip ? (
                 <View style={[styles.grammarDetailBlock, { backgroundColor: palette.surface, borderLeftColor: palette.cobalt }]}>
-                  <Text style={[styles.grammarStripLabel, { color: palette.cobaltText }]}>SPANISH TIP</Text>
+                  <Text style={[styles.grammarStripLabel, { color: palette.cobaltText }]}>Spanish tip</Text>
                   <Text style={[styles.grammarDetailText, { color: palette.textPrimary }]}>{spanishTip}</Text>
                 </View>
               ) : null}
@@ -1284,12 +1327,10 @@ export function StructuredContent({
                   >
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={[styles.stepHeaderEyebrow, { color: palette.cobaltText }]}>
-                        {`STEP ${blk.step} OF ${blk.total}`}
+                        {`Step ${blk.step} of ${blk.total}`}
                       </Text>
                       <Text numberOfLines={2} style={[styles.stepHeaderTitle, { color: palette.textPrimary }]}>
-                        {blk.title
-                          .toLowerCase()
-                          .replace(/\b\w/g, (c) => c.toUpperCase())}
+                        {toSentenceCase(blk.title)}
                       </Text>
                     </View>
                     <View style={styles.stepDotsRow}>
@@ -1343,15 +1384,15 @@ export function StructuredContent({
                           )}
                         </View>
                         <Text style={[styles.targetSpotlightEyebrow, { color: fg }]}>
-                          {blk.eyebrow}
+                          {toSentenceCase(blk.eyebrow)}
                         </Text>
                       </View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         {isBoss ? (
-                          <BadgePill label="BOSS" bg={palette.coral} fg="#FFFFFF" />
+                          <BadgePill label="Boss" bg={palette.coral} fg="#FFFFFF" />
                         ) : null}
                         {blk.round ? (
-                          <BadgePill label={blk.round} bg={palette.surface} fg={palette.cobaltText} mono />
+                          <BadgePill label={toSentenceCase(blk.round)} bg={palette.surface} fg={palette.cobaltText} mono />
                         ) : null}
                       </View>
                     </View>
@@ -1366,14 +1407,14 @@ export function StructuredContent({
                             ]}
                           >
                             <Text style={[styles.targetCombinedText, { color: palette.textPrimary }]}>
-                              {t.toUpperCase()}
+                              {toSentenceCase(t)}
                             </Text>
                           </View>
                         ))}
                       </View>
                     ) : (
                       <Text style={[styles.targetSpotlightWord, { color: palette.textPrimary }]}>
-                        {blk.terms[0].toUpperCase()}
+                        {toSentenceCase(blk.terms[0])}
                       </Text>
                     )}
                   </View>
@@ -1473,7 +1514,7 @@ export function StructuredContent({
                     ]}
                   >
                     <Text style={[styles.sectionTitle, { color: palette.skyText }]}>
-                      {blk.label.toUpperCase()}
+                      {toSentenceCase(blk.label)}
                     </Text>
                     <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
                       {blk.body}
@@ -1495,7 +1536,7 @@ export function StructuredContent({
                     ]}
                   >
                     <Text style={[styles.sectionTitle, { color: palette.cobaltText }]}>
-                      {blk.label.toUpperCase()}
+                      {toSentenceCase(blk.label)}
                     </Text>
                     <Text style={[styles.challengeBodyText, { color: palette.textPrimary }]}>
                       {blk.body}

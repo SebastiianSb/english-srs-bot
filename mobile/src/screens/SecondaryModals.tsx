@@ -37,7 +37,7 @@ import { useApp } from '../context/AppContext';
 import { downloadChartToCache } from '../services/api';
 import { REMINDER_DEFS, sendTestNotification } from '../services/notifications';
 import { playSfx } from '../services/soundEffects';
-import { MONO_FONT, RADIUS, SPACING, ThemeMode } from '../theme/colors';
+import { MONO_FONT, RADIUS, SPACING, ThemeMode, toSentenceCase } from '../theme/colors';
 
 export function SettingsModal() {
   const insets = useSafeAreaInsets();
@@ -122,8 +122,8 @@ export function SettingsModal() {
                     },
                   ]}
                 >
-                  <Icon size={18} color={active ? '#FFFFFF' : palette.textSecondary} strokeWidth={2.5} />
-                  <Text style={[styles.themeLbl, { color: active ? '#FFFFFF' : palette.textPrimary }]}>
+                  <Icon size={18} color={active ? palette.cyanOnSolid : palette.textSecondary} strokeWidth={2.5} />
+                  <Text style={[styles.themeLbl, { color: active ? palette.cyanOnSolid : palette.textPrimary }]}>
                     {label}
                   </Text>
                 </Pressable>
@@ -140,7 +140,7 @@ export function SettingsModal() {
               <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Render API Sync</Text>
             </View>
             <BadgePill
-              label={isDemo ? 'DEMO MODE' : 'LIVE SYNC'}
+              label={isDemo ? 'Demo mode' : 'Live sync'}
               bg={isDemo ? palette.amberSoft : palette.emeraldSoft}
               fg={isDemo ? palette.amberText : palette.emeraldText}
             />
@@ -150,7 +150,7 @@ export function SettingsModal() {
           </Text>
 
           <View style={styles.fieldGroup}>
-            <Text style={[styles.label, { color: palette.textSecondary }]}>SERVER URL</Text>
+            <Text style={[styles.label, { color: palette.textSecondary }]}>Server URL</Text>
             <TextInput
               value={urlInput}
               onChangeText={setUrlInput}
@@ -253,7 +253,7 @@ export function SettingsModal() {
 
           {feedbackPrefs.sfxEnabled ? (
             <View style={{ gap: SPACING.sm, marginBottom: SPACING.md }}>
-              <Text style={[styles.label, { color: palette.textSecondary }]}>SFX VOLUME</Text>
+              <Text style={[styles.label, { color: palette.textSecondary }]}>SFX volume</Text>
               <View style={styles.themeRow}>
                 {[
                   { v: 0.25, label: '25%' },
@@ -557,7 +557,7 @@ export function SessionHistoryModal() {
             >
               <View style={styles.rowBetween}>
                 <BadgePill
-                  label={item.role === 'user' ? 'YOU' : item.title || item.kind.toUpperCase()}
+                  label={item.role === 'user' ? 'You' : toSentenceCase(item.title || item.kind)}
                   bg={item.role === 'user' ? palette.cobaltSoft : palette.surfaceMuted}
                   fg={item.role === 'user' ? palette.cobaltText : palette.textSecondary}
                 />

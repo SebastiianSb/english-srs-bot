@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
 import {
   BadgePill,
@@ -108,14 +109,16 @@ export function BankScreen() {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <AmbientGlow tintKey="bank" palette={palette} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>MEMORY BANK</Text>
+        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>Memory bank</Text>
         <Text style={[styles.title, { color: palette.textPrimary }]}>Your Knowledge</Text>
       </View>
 
@@ -338,7 +341,7 @@ export function BankScreen() {
 
           {state.last_grammar ? (
             <TactileCard palette={palette}>
-              <BadgePill label="LATEST LESSON" bg={palette.violetSoft} fg={palette.violetText} />
+              <BadgePill label="Latest lesson" bg={palette.violetSoft} fg={palette.violetText} />
               <Text style={[styles.grammarTitle, { color: palette.textPrimary }]}>
                 {state.last_grammar.structure_name}
               </Text>
@@ -412,7 +415,7 @@ export function BankScreen() {
             [
               {
                 key: 'custom' as const,
-                title: 'YOUR CUSTOM TOPICS',
+                title: 'Your custom topics',
                 items: filterTopics(readingTopics.custom),
                 bg: palette.emeraldSoft,
                 fg: palette.emeraldText,
@@ -420,7 +423,7 @@ export function BankScreen() {
               },
               {
                 key: 'core' as const,
-                title: 'CORE INTEREST TOPICS',
+                title: 'Core interest topics',
                 items: filterTopics(readingTopics.core),
                 bg: palette.cobaltSoft,
                 fg: palette.cobaltText,
@@ -428,7 +431,7 @@ export function BankScreen() {
               },
               {
                 key: 'open_world' as const,
-                title: 'OPEN WORLD DISCOVERY',
+                title: 'Open world discovery',
                 items: filterTopics(readingTopics.open_world),
                 bg: palette.violetSoft,
                 fg: palette.violetText,
@@ -483,7 +486,7 @@ export function BankScreen() {
                 style={styles.topicRow}
               >
                 <Text style={[styles.topicGroupTitle, { color: palette.textSecondary, flex: 1 }]}>
-                  {`REMOVED DEFAULT TOPICS (${readingTopics.disabled.length})`}
+                  {`Removed default topics (${readingTopics.disabled.length})`}
                 </Text>
                 {removedTopicsOpen ? (
                   <ChevronUp size={18} color={palette.textSecondary} strokeWidth={2.5} />
@@ -517,7 +520,8 @@ export function BankScreen() {
           ) : null}
         </View>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

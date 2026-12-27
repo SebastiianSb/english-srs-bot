@@ -1,6 +1,7 @@
 import { Award, BarChart3, CalendarDays, Flame, Pencil, Plus, RotateCcw, Settings, ShieldAlert } from 'lucide-react-native';
 import React from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   MasteryRingCard,
   StabilityBucketsChart,
@@ -36,9 +37,11 @@ export function ProgressScreen() {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <AmbientGlow tintKey="progress" palette={palette} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl
           refreshing={loading}
@@ -50,7 +53,7 @@ export function ProgressScreen() {
     >
       <View style={styles.headerRow}>
         <View>
-          <Text style={[styles.eyebrow, { color: palette.textMuted }]}>ANALYTICS & SETTINGS</Text>
+          <Text style={[styles.eyebrow, { color: palette.textMuted }]}>Analytics & settings</Text>
           <Text style={[styles.title, { color: palette.textPrimary }]}>Progress</Text>
         </View>
         <Pressable
@@ -196,7 +199,8 @@ export function ProgressScreen() {
           </TactileCard>
         ))}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

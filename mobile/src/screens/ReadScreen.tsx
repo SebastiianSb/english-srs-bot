@@ -2,6 +2,7 @@ import { BookOpen, CheckCircle2, Eye, Headphones, XCircle } from 'lucide-react-n
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AudioDeckPlayer } from '../components/audio/AudioPlayerControls';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   BadgePill,
   ProgressBar,
@@ -11,40 +12,45 @@ import {
   triggerHaptic,
 } from '../components/ui/TactilePrimitives';
 import { useApp } from '../context/AppContext';
+import { playSfx } from '../services/soundEffects';
 import { MONO_FONT, RADIUS, SPACING } from '../theme/colors';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
 export function ReadScreen() {
   const { palette, state, busyAction, startModule, runAction } = useApp();
+  const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [quizFeedback, setQuizFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const reading = state.reading;
   const quiz = state.reading_quiz;
 
-  const answerReadingQuiz = async (optIdx: number) => {
-    if (!quiz || busyAction) return;
+  const handleConfirmReadingQuiz = async () => {
+    if (!quiz || selectedOpt === null || quizFeedback || busyAction) return;
     const res = await runAction({
       action: 'quiz',
       quiz_id: quiz.quiz_id,
       q_idx: quiz.current_index,
-      opt_idx: optIdx,
+      opt_idx: selectedOpt,
     });
     const note = res?.action_note ?? '';
     const isOk = note.includes('✅');
+    playSfx(isOk ? 'correct' : 'wrong');
     triggerHaptic(isOk ? 'success' : 'error');
     setQuizFeedback({ ok: isOk, text: note });
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <AmbientGlow tintKey="read" palette={palette} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.header}>
-        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>COMPREHENSION LAB</Text>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>Read & Listen</Text>
+        <Text style={[styles.eyebrow, { color: palette.textMuted }]}>Comprehension lab</Text>
+        <Text style={[styles.title, { color: palette.textPrimary }]}>Read & listen</Text>
       </View>
 
       {/* Dual Launch Switch */}
@@ -55,19 +61,19 @@ export function ReadScreen() {
           loading={busyAction === 'start:read'}
           palette={palette}
           style={{ flex: 1 }}
-          icon={<BookOpen size={16} color="#FFFFFF" strokeWidth={2.5} />}
+          icon={<BookOpen size={16} color={palette.cyanOnSolid} strokeWidth={2.5} />}
           onPress={() => {
             setQuizFeedback(null);
             void startModule('read');
           }}
         />
         <TactileButton
-          title="Listening-First"
+          title="Listening-first"
           variant="primary"
           loading={busyAction === 'start:listen'}
           palette={palette}
           style={{ flex: 1 }}
-          icon={<Headphones size={16} color="#FFFFFF" strokeWidth={2.5} />}
+          icon={<Headphones size={16} color={palette.cyanOnSolid} strokeWidth={2.5} />}
           onPress={() => {
             setQuizFeedback(null);
             void startModule('listen');
@@ -87,7 +93,7 @@ export function ReadScreen() {
           <TactileCard palette={palette}>
             <View style={styles.badgeRow}>
               <BadgePill
-                label={reading.listening_first ? 'LISTENING-FIRST' : 'DEEP READING'}
+                label={reading.listening_first ? 'Listening-first' : 'Deep reading'}
                 bg={reading.listening_first ? palette.cobaltSoft : palette.emeraldSoft}
                 fg={reading.listening_first ? palette.cobaltText : palette.emeraldText}
               />
@@ -151,7 +157,7 @@ export function ReadScreen() {
           lipColor={palette.amberLip}
         >
           <View style={styles.quizTop}>
-            <BadgePill label="COMPREHENSION QUIZ" bg={palette.amberSoft} fg={palette.amberText} />
+            <BadgePill label="Comprehension quiz" bg={palette.amberSoft} fg={palette.amberText} />
             <Text style={[styles.quizStep, { color: palette.textSecondary }]}>
               {quiz.current_index + 1}/{quiz.total}
             </Text>
@@ -167,50 +173,86 @@ export function ReadScreen() {
           <Text style={[styles.quizQ, { color: palette.textPrimary }]}>{quiz.question}</Text>
 
           <View style={{ gap: SPACING.sm, marginTop: SPACING.md }}>
-            {quiz.options.map((opt, oi) => (
-              <Pressable
-                key={oi}
-                disabled={Boolean(busyAction)}
-                onPress={() => void answerReadingQuiz(oi)}
+            {quiz.options.map((opt, oi) => {
+              const isPicked = selectedOpt === oi;
+              return (
+                <Pressable
+                  key={oi}
+                  disabled={Boolean(quizFeedback) || Boolean(busyAction)}
+                  onPress={() => {
+                    triggerHaptic('light');
+                    playSfx('tap');
+                    setSelectedOpt(oi);
+                  }}
+                  style={[
+                    styles.optRow,
+                    {
+                      backgroundColor: isPicked ? palette.cobaltSoft : palette.surfaceElevated,
+                      borderColor: isPicked ? palette.cobaltText : palette.border,
+                      borderBottomColor: isPicked ? palette.cobaltLip : palette.borderLip,
+                    },
+                  ]}
+                >
+                  <View style={[styles.letterBox, { backgroundColor: isPicked ? palette.cobalt : palette.amberSoft }]}>
+                    <Text style={[styles.letterTxt, { color: isPicked ? palette.cyanOnSolid : palette.amberText }]}>
+                      {LETTERS[oi] ?? '?'}
+                    </Text>
+                  </View>
+                  <Text style={[styles.optTxt, { color: palette.textPrimary }]}>{opt}</Text>
+                  {isPicked ? (
+                    <CheckCircle2 size={17} color={palette.cobaltText} strokeWidth={2.6} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {!quizFeedback ? (
+            <TactileButton
+              title="Confirm answer"
+              variant="primary"
+              fullWidth
+              disabled={selectedOpt === null}
+              loading={busyAction === 'action:quiz'}
+              palette={palette}
+              style={{ marginTop: SPACING.md }}
+              onPress={() => void handleConfirmReadingQuiz()}
+            />
+          ) : (
+            <View style={{ gap: SPACING.sm, marginTop: SPACING.md }}>
+              <View
                 style={[
-                  styles.optRow,
+                  styles.inlineFb,
                   {
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: palette.border,
-                    borderBottomColor: palette.borderLip,
+                    marginTop: 0,
+                    backgroundColor: quizFeedback.ok ? palette.emeraldSoft : palette.coralSoft,
+                    borderColor: quizFeedback.ok ? palette.emerald : palette.coral,
                   },
                 ]}
               >
-                <View style={[styles.letterBox, { backgroundColor: palette.amberSoft }]}>
-                  <Text style={[styles.letterTxt, { color: palette.amberText }]}>
-                    {LETTERS[oi] ?? '?'}
-                  </Text>
-                </View>
-                <Text style={[styles.optTxt, { color: palette.textPrimary }]}>{opt}</Text>
-              </Pressable>
-            ))}
-          </View>
-
-          {quizFeedback ? (
-            <View
-              style={[
-                styles.inlineFb,
-                {
-                  backgroundColor: quizFeedback.ok ? palette.emeraldSoft : palette.coralSoft,
-                  borderColor: quizFeedback.ok ? palette.emerald : palette.coral,
-                },
-              ]}
-            >
-              {quizFeedback.ok ? (
-                <CheckCircle2 size={18} color={palette.emerald} strokeWidth={2.5} />
-              ) : (
-                <XCircle size={18} color={palette.coral} strokeWidth={2.5} />
-              )}
-              <Text style={[styles.inlineFbText, { color: palette.textPrimary }]}>
-                {quizFeedback.text}
-              </Text>
+                {quizFeedback.ok ? (
+                  <CheckCircle2 size={18} color={palette.emerald} strokeWidth={2.5} />
+                ) : (
+                  <XCircle size={18} color={palette.coral} strokeWidth={2.5} />
+                )}
+                <Text style={[styles.inlineFbText, { color: palette.textPrimary }]}>
+                  {quizFeedback.text}
+                </Text>
+              </View>
+              <TactileButton
+                title="Next question"
+                variant={quizFeedback.ok ? 'success' : 'coral'}
+                compact
+                fullWidth
+                palette={palette}
+                onPress={() => {
+                  playSfx('step_next');
+                  setQuizFeedback(null);
+                  setSelectedOpt(null);
+                }}
+              />
             </View>
-          ) : null}
+          )}
         </TactileCard>
       ) : quiz && quiz.finished ? (
         <TactileCard palette={palette} accentColor={palette.emerald} lipColor={palette.emeraldLip}>
@@ -218,16 +260,17 @@ export function ReadScreen() {
             <CheckCircle2 size={24} color={palette.emerald} strokeWidth={2.6} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.doneQuizTitle, { color: palette.textPrimary }]}>
-                Comprehension Complete · {quiz.score}/{quiz.total}
+                Comprehension complete · {quiz.score}/{quiz.total}
               </Text>
               <Text style={[styles.doneQuizSub, { color: palette.textSecondary }]}>
-                Launch a new Reading or Listening-First article anytime.
+                Launch a new reading or listening-first article anytime.
               </Text>
             </View>
           </View>
         </TactileCard>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
