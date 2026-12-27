@@ -1333,33 +1333,67 @@ export function StructuredContent({
           !upperTitle.includes('GRAMMAR') &&
           !/[—\-–]\s*STEP\s+\d+\s+OF\s+\d+/i.test(rawCleanTitle);
 
-        const headerPartsMatch = rawCleanTitle.match(/^(.+?)\s*[•·]\s*\[([^\]]+)\]\s*$/);
+        const headerPartsMatch = rawCleanTitle.match(/^(?:(\d+)\.\s+)?(.+?)\s*[•·]\s*\[([^\]]+)\]\s*$/);
+        const isHeaderTermIntro = Boolean(
+          headerPartsMatch && !/STEP|TERMS|MIN/i.test(headerPartsMatch[3]),
+        );
         const headerMainTitle = headerPartsMatch
-          ? toSentenceCase(headerPartsMatch[1].trim())
+          ? toSentenceCase(headerPartsMatch[2].trim())
           : toSentenceCase(rawCleanTitle);
         const headerMetaBadge = headerPartsMatch
-          ? headerPartsMatch[2].replace(/\s*[•·]\s*/g, ' · ').toLowerCase().trim()
+          ? headerPartsMatch[3].replace(/\s*[•·]\s*/g, ' · ').toLowerCase().trim()
           : undefined;
 
         return (
           <View key={`${sec.title}-${i}`} style={{ gap: SPACING.sm + 3 }}>
             {hasTitleBadge ? (
-              <View
-                style={[
-                  styles.nativeHeaderStrip,
-                  { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
-                ]}
-              >
-                <View style={[styles.nativeHeaderIcon, { backgroundColor: palette.cobaltSoft }]}>
-                  <BookOpen size={14} color={palette.cobaltText} strokeWidth={2.5} />
+              isHeaderTermIntro && headerPartsMatch ? (
+                <View
+                  style={[
+                    styles.termIntroCard,
+                    {
+                      backgroundColor: palette.cobaltSoft,
+                      borderColor: palette.cobalt,
+                      borderBottomColor: palette.cobaltLip,
+                    },
+                  ]}
+                >
+                  <View style={styles.termIntroTop}>
+                    {headerPartsMatch[1] ? (
+                      <View style={[styles.termIndexPill, { backgroundColor: palette.cobalt }]}>
+                        <Text style={[styles.termIndexText, { color: getReadableOnColor(palette.cobalt) }]}>
+                          {`#${headerPartsMatch[1]}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <BadgePill
+                      label={toSentenceCase(headerPartsMatch[3].trim())}
+                      bg={palette.surface}
+                      fg={palette.violetText}
+                    />
+                  </View>
+                  <Text style={[styles.termIntroTitle, { color: palette.textPrimary }]}>
+                    {headerMainTitle}
+                  </Text>
                 </View>
-                <Text numberOfLines={1} style={[styles.nativeHeader, { color: palette.textPrimary }]}>
-                  {headerMainTitle}
-                </Text>
-                {headerMetaBadge ? (
-                  <BadgePill label={headerMetaBadge} bg={palette.cobaltSoft} fg={palette.cobaltText} mono />
-                ) : null}
-              </View>
+              ) : (
+                <View
+                  style={[
+                    styles.nativeHeaderStrip,
+                    { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                  ]}
+                >
+                  <View style={[styles.nativeHeaderIcon, { backgroundColor: palette.cobaltSoft }]}>
+                    <BookOpen size={14} color={palette.cobaltText} strokeWidth={2.5} />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.nativeHeader, { color: palette.textPrimary }]}>
+                    {headerMainTitle}
+                  </Text>
+                  {headerMetaBadge ? (
+                    <BadgePill label={headerMetaBadge} bg={palette.cobaltSoft} fg={palette.cobaltText} mono />
+                  ) : null}
+                </View>
+              )
             ) : null}
 
             {blocks.map((blk, bi) => {
@@ -1413,7 +1447,7 @@ export function StructuredContent({
                     style={[
                       styles.termIntroCard,
                       {
-                        backgroundColor: palette.surfaceElevated,
+                        backgroundColor: palette.cobaltSoft,
                         borderColor: palette.cobalt,
                         borderBottomColor: palette.cobaltLip,
                       },
@@ -1428,7 +1462,7 @@ export function StructuredContent({
                         </View>
                       ) : null}
                       {blk.badge ? (
-                        <BadgePill label={blk.badge} bg={palette.violetSoft} fg={palette.violetText} />
+                        <BadgePill label={blk.badge} bg={palette.surface} fg={palette.violetText} />
                       ) : null}
                     </View>
                     <Text style={[styles.termIntroTitle, { color: palette.textPrimary }]}>
