@@ -27,6 +27,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
+import { AmbientGlow } from '../components/ui/AmbientGlow';
 import {
   BadgePill,
   SessionTopBar,
@@ -101,8 +102,14 @@ export function SettingsModal() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background, paddingTop: insets.top }]}>
-      <SessionTopBar title="Settings & Connection" palette={palette} onClose={closeModal} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <AmbientGlow tintKey="progress" palette={palette} />
+      <SessionTopBar title="Settings & connection" palette={palette} onClose={closeModal} />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Theme Selector */}
         <TactileCard palette={palette}>
           <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Appearance</Text>
@@ -452,13 +459,67 @@ export function SettingsModal() {
           />
         </TactileCard>
 
-        {/* Status Snapshot */}
-        <TactileCard palette={palette}>
-          <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Runtime Snapshot</Text>
-          <Text style={[styles.statusMono, { color: palette.textSecondary }]}>
-            {state.bot_status_text}
-          </Text>
-        </TactileCard>
+        {/* Clean Human-Readable Snapshot */}
+        {(() => {
+          const activeTopicsCount = state.stats.reading_topics
+            ? state.stats.reading_topics.custom.length +
+              state.stats.reading_topics.core.length +
+              state.stats.reading_topics.open_world.length
+            : state.stats.custom_topics.length;
+          const scheduleTime = state.schedule_data.time || '';
+          const dayModeLabel = toSentenceCase(state.schedule_data.day_mode || 'Daily schedule');
+          return (
+            <TactileCard palette={palette}>
+              <View style={styles.rowBetween}>
+                <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Your snapshot</Text>
+                <BadgePill label={dayModeLabel} bg={palette.cobaltSoft} fg={palette.cobaltText} />
+              </View>
+              <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+                {scheduleTime
+                  ? `Synced with your Colombia (UTC-5) clock · ${scheduleTime}. Manage your full schedule in Progress.`
+                  : 'Synced with your Colombia (UTC-5) clock. Manage your full schedule in Progress.'}
+              </Text>
+              <View style={styles.snapGrid}>
+                <View style={[styles.snapTile, { backgroundColor: palette.surfaceMuted, borderColor: palette.border }]}>
+                  <Text style={[styles.snapLabel, { color: palette.textMuted }]}>Streak</Text>
+                  <Text style={[styles.snapValue, { color: palette.textPrimary }]}>
+                    {`${state.streak_current}d`}
+                  </Text>
+                  <Text style={[styles.snapSub, { color: palette.textSecondary }]}>
+                    {`Best: ${state.stats.streak_best}d`}
+                  </Text>
+                </View>
+                <View style={[styles.snapTile, { backgroundColor: palette.surfaceMuted, borderColor: palette.border }]}>
+                  <Text style={[styles.snapLabel, { color: palette.textMuted }]}>Memory bank</Text>
+                  <Text style={[styles.snapValue, { color: palette.textPrimary }]}>
+                    {`${state.stats.total}`}
+                  </Text>
+                  <Text style={[styles.snapSub, { color: palette.textSecondary }]}>
+                    {`${state.stats.mastered} mastered · ${state.stats.reviewing} reviewing`}
+                  </Text>
+                </View>
+                <View style={[styles.snapTile, { backgroundColor: palette.surfaceMuted, borderColor: palette.border }]}>
+                  <Text style={[styles.snapLabel, { color: palette.textMuted }]}>Due today</Text>
+                  <Text style={[styles.snapValue, { color: palette.cobaltText }]}>
+                    {`${state.due_today}`}
+                  </Text>
+                  <Text style={[styles.snapSub, { color: palette.textSecondary }]}>
+                    {`${state.stats.learning} learning`}
+                  </Text>
+                </View>
+                <View style={[styles.snapTile, { backgroundColor: palette.surfaceMuted, borderColor: palette.border }]}>
+                  <Text style={[styles.snapLabel, { color: palette.textMuted }]}>Saved items</Text>
+                  <Text style={[styles.snapValue, { color: palette.textPrimary }]}>
+                    {`${state.stats.custom_queue.length}`}
+                  </Text>
+                  <Text style={[styles.snapSub, { color: palette.textSecondary }]}>
+                    {`${state.stats.grammar_bank.length} grammar · ${activeTopicsCount} topics`}
+                  </Text>
+                </View>
+              </View>
+            </TactileCard>
+          );
+        })()}
       </ScrollView>
     </View>
   );
@@ -812,6 +873,33 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontFamily: MONO_FONT,
     marginTop: 6,
+  },
+  snapGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  snapTile: {
+    flexBasis: '46%',
+    flexGrow: 1,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: 2,
+  },
+  snapLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  snapValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  snapSub: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 15,
   },
   refreshIcon: {
     width: 34,
