@@ -482,7 +482,7 @@ export function SpoilerReveal({
             { color: revealed ? palette.cobaltText : palette.textSecondary },
           ]}
         >
-          {revealed ? toSentenceCase(label) : `Tap to reveal ${label.toLowerCase()}`}
+          {revealed ? toSentenceCase(label) : toSentenceCase(`Tap to reveal ${label}`)}
         </Text>
       </View>
       {revealed ? (
