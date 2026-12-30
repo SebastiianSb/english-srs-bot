@@ -835,6 +835,8 @@ def _html_to_desktop_sections(raw_html: str) -> dict[str, Any]:
     if not raw_html:
         return {"text": "", "spoilers": [], "sections": []}
 
+    raw_html = _normalize_html_breaks(raw_html)
+
     spoilers: list[dict[str, str]] = []
     sections: list[dict[str, Any]] = []
     plain_parts: list[str] = []

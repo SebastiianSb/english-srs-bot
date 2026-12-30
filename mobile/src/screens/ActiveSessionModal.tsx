@@ -600,7 +600,7 @@ export function ActiveSessionModal() {
             },
           ]}
         >
-          <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
             <View style={styles.resultHeader}>
               <PopScaleBadge triggerKey={`${lastEvalBanner.completed}-${lastEvalBanner.passed}`}>
                 {lastEvalBanner.completed ? (
@@ -633,7 +633,7 @@ export function ActiveSessionModal() {
 
             {lastEvalBanner.transcription ? (
               <View style={[styles.transcriptBox, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-                <Text style={[styles.transcriptLabel, { color: palette.textMuted }]}>TRANSCRIPTION</Text>
+                <Text style={[styles.transcriptLabel, { color: palette.textMuted }]}>Transcription</Text>
                 <Text style={[styles.transcriptText, { color: palette.textPrimary }]}>
                   “{lastEvalBanner.transcription}”
                 </Text>
@@ -654,7 +654,7 @@ export function ActiveSessionModal() {
               <View style={[styles.upgradeBox, { backgroundColor: palette.surface, borderColor: palette.emerald }]}>
                 <View style={styles.upgradeTop}>
                   <Sparkles size={14} color={palette.emerald} strokeWidth={2.5} />
-                  <Text style={[styles.upgradeLabel, { color: palette.emeraldText }]}>C1 UPGRADE</Text>
+                  <Text style={[styles.upgradeLabel, { color: palette.emeraldText }]}>C1 upgrade</Text>
                 </View>
                 <Text style={[styles.upgradeText, { color: palette.textPrimary }]}>
                   {lastEvalBanner.c1UpgradeText}

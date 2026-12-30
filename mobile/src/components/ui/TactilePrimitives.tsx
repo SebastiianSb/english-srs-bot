@@ -555,7 +555,7 @@ export function SessionTopBar({
 }
 
 const RAW_EMOJI_PREFIX_RE =
-  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚📘📗📙📕📓🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀📐📏📱📲💻🎭🏟️💼🎧🎤•·\-─=]+/u;
+  /^[\s\uFE0F\u200D🔊🔈🔉🔇🇪🇸🇺🇸🇬🇧🇨🇦🇦🇺📖📚📘📗📙📕📓🎯🔄🔁🌐🌍🌎🌏🗺️📅📆📌✍️✏️🧩⚡⚠️🔥💡✅❌🏆📊🎙️🗣️💬🧠🚀📝🔗⚙️🟢🟡🔴⚔️🛡️👁️👀📐📏📱📲💻🎭🏟️💼🎧🎤🌊🔍🛠️•·\-─=]+/u;
 
 function stripLeadingDecor(raw: string): string {
   return raw.replace(RAW_EMOJI_PREFIX_RE, '').replace(/^[\s:]+/, '').trim();
@@ -565,7 +565,7 @@ function cleanInlineEmoji(raw: string): string {
   return raw
     .replace(/\((?:[🇺🇸🇬🇧🇨🇦🇦🇺🇮🇪🇳🇿\s]+)\)/gu, '')
     .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '')
-    .replace(/[📱📲💻🗣️🎭🏟️💼🎧🎤📘📗📙📕📓🎯👁️]\uFE0F?/gu, '')
+    .replace(/[📱📲💻🗣️🎭🏟️💼🎧🎤📘📗📙📕📓🎯👁️🌊🔍🛠️🏆]\uFE0F?/gu, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([.,;!?])/g, '$1')
     .trim();
@@ -645,6 +645,10 @@ export function ExamplesAccordion({
 type ParsedBlock =
   | { kind: 'step_header'; title: string; step: number; total: number }
   | { kind: 'term_intro'; index?: string; term: string; badge?: string }
+  | { kind: 'term_pron'; term: string; ipa: string; guide?: string }
+  | { kind: 'focus_sound'; badge: string; title: string; ipas: string[]; tip: string }
+  | { kind: 'score_strip'; items: { label: string; score: number; outOf: number }[] }
+  | { kind: 'audio_instruction'; text: string }
   | { kind: 'target_term'; eyebrow: string; terms: string[]; round?: string; isBoss?: boolean }
   | { kind: 'boss_alert'; text: string }
   | { kind: 'meta_badges'; items: string[] }
@@ -695,12 +699,16 @@ function parseNativeSectionBlocks(
   };
 
   const blocks: ParsedBlock[] = [];
-  const cleanTitle = stripLeadingDecor(rawTitle || '');
+  const normalizedBody = String(rawBody || '')
+    .replace(/\\n\\n/g, '\n\n')
+    .replace(/\\n/g, '\n')
+    .replace(/(?<!\w)\/nn(?!\w)/gi, '\n\n');
+  const cleanTitle = stripLeadingDecor((rawTitle || '').replace(/\\n/g, ' '));
   const titleUpper = cleanTitle.toUpperCase();
   let stepHeader: { kind: 'step_header'; title: string; step: number; total: number } | null = null;
   const targetTermBlocks: ParsedBlock[] = [];
 
-  const titleStepMatch = cleanTitle.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s+OF\s+(\d+)\b/i);
+  const titleStepMatch = cleanTitle.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s*(?:OF|\/)\s*(\d+)\b/i);
   if (titleStepMatch) {
     stepHeader = {
       kind: 'step_header',
@@ -735,10 +743,10 @@ function parseNativeSectionBlocks(
   }
 
   // Parse body line-by-line / paragraph-by-paragraph for flat Telegram-style sections
-  const paragraphs = rawBody
+  const paragraphs = normalizedBody
     .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+    .map((p) => p.replace(/^[\s\\n]+|[\s\\n]+$/g, '').trim())
+    .filter((p) => p.length > 0 && !/^(?:\\n|\s|─|=|-)+$/.test(p));
 
   let inGrammar = false;
   let grammarLines: string[] = [];
@@ -790,14 +798,72 @@ function parseNativeSectionBlocks(
       flushExamples();
     }
 
-    const bodyStepMatch = stripped.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s+OF\s+(\d+)\b/i);
+    const bodyStepMatch = stripped.match(/^(.*?)\s*[—\-–]\s*STEP\s+(\d+)\s*(?:OF|\/)\s*(\d+)\b/i);
     if (bodyStepMatch) {
       stepHeader = {
         kind: 'step_header',
-        title: bodyStepMatch[1].replace(/\[[●○\s]+\]/g, '').trim() || 'Practice Step',
+        title: bodyStepMatch[1].replace(/\[[●○\s]+\]/g, '').trim() || 'Practice step',
         step: parseInt(bodyStepMatch[2], 10),
         total: parseInt(bodyStepMatch[3], 10),
       };
+      continue;
+    }
+
+    // Score strip (e.g. "Spelling 8/10 • Naturalness 7/10 • 🌊 Flow 7/10")
+    if (/[•·|]/.test(stripped) && /\b\d+(?:\.\d+)?\s*\/\s*10\b/.test(stripped)) {
+      const scoreParts = stripped
+        .split(/\s*[•·|]\s*/)
+        .map((part) => stripLeadingDecor(cleanInlineEmoji(part)))
+        .map((part) => part.match(/^([A-Za-zÀ-ÿ\s&]+?)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+)$/))
+        .filter((m): m is RegExpMatchArray => Boolean(m));
+      if (scoreParts.length >= 2) {
+        blocks.push({
+          kind: 'score_strip',
+          items: scoreParts.map((m) => ({
+            label: toSentenceCase(m[1].trim()),
+            score: Number(m[2]),
+            outOf: Number(m[3]),
+          })),
+        });
+        continue;
+      }
+    }
+
+    // Focus sound card (Shadowing / Connected speech)
+    const focusSoundMatch = stripped.match(/^FOCUS\s+SOUND(?:\s+(\d+))?\s*:\s*(.+)$/i);
+    if (focusSoundMatch) {
+      const badge = focusSoundMatch[1] ? `Focus sound ${focusSoundMatch[1]}` : 'Focus sound';
+      let rest = cleanInlineEmoji(focusSoundMatch[2].trim());
+      let tip = '';
+      const dashSplit = rest.split(/\s*[—–]\s+/);
+      if (dashSplit.length >= 2) {
+        rest = dashSplit[0].trim();
+        tip = dashSplit.slice(1).join(' — ').trim();
+      }
+      const ipaBlockMatch = rest.match(/\[IPA:\s*([^\]]+)\]/i);
+      const ipas = ipaBlockMatch
+        ? ipaBlockMatch[1].split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      const title = rest.replace(/\[IPA:\s*[^\]]+\]/i, '').trim();
+      blocks.push({ kind: 'focus_sound', badge, title, ipas, tip });
+      continue;
+    }
+
+    // Term + IPA + optional guide (Active recall card line: "FRIVOLOUS /ˈfrɪvələs/ (FRIV-uh-lus)")
+    const termPronMatch = stripped.match(/^([A-Za-z0-9'’\-.,!? ]{2,48}?)\s+(\/[^/]+\/)(?:\s*\(([^)]+)\))?\s*$/);
+    if (termPronMatch && !/^[A-Z]+:/.test(stripped)) {
+      blocks.push({
+        kind: 'term_pron',
+        term: toSentenceCase(cleanInlineEmoji(termPronMatch[1].trim())),
+        ipa: termPronMatch[2].trim(),
+        guide: termPronMatch[3]?.trim(),
+      });
+      continue;
+    }
+
+    // Shadowing audio instruction line
+    if (/^listen to the audio\b/i.test(stripped)) {
+      blocks.push({ kind: 'audio_instruction', text: cleanInlineEmoji(stripped) });
       continue;
     }
 
@@ -1244,6 +1310,77 @@ export function StructuredContent({
           upperTitle === 'CHALLENGE' || upperTitle.includes('YOUR TURN');
         const isPrudence =
           upperTitle.includes('SOCIAL') || upperTitle.includes('PRUDENCE');
+        const isGoodFeedback =
+          upperTitle.includes('WHAT YOU DID WELL') ||
+          upperTitle === 'STRENGTHS' ||
+          upperTitle.includes('GOOD JOB');
+        const isFixFeedback =
+          upperTitle.includes('WHAT TO FIX') ||
+          upperTitle === 'FIXES' ||
+          upperTitle.includes('COMMON MISTAKES') ||
+          upperTitle.includes('TO IMPROVE');
+        const isSuggestionFeedback =
+          upperTitle === 'SUGGESTIONS' ||
+          upperTitle.includes('SUGGESTION') ||
+          upperTitle === 'TIPS';
+
+        // Special styled feedback cards (What you did well / What to fix / Suggestions)
+        if (isGoodFeedback || isFixFeedback || isSuggestionFeedback) {
+          const accent = isGoodFeedback ? palette.emerald : isFixFeedback ? palette.amber : palette.cobalt;
+          const softBg = isGoodFeedback ? palette.surface : isFixFeedback ? palette.surface : palette.surface;
+          const iconBg = isGoodFeedback ? palette.emeraldSoft : isFixFeedback ? palette.amberSoft : palette.cobaltSoft;
+          const labelColor = isGoodFeedback ? palette.emeraldText : isFixFeedback ? palette.amberText : palette.cobaltText;
+          const FbIcon = isGoodFeedback ? CheckCircle2 : isFixFeedback ? PenLine : Sparkles;
+          const cleanedFbBody = cleanInlineEmoji(
+            sec.body
+              .replace(/\\n\\n/g, '\n\n')
+              .replace(/\\n/g, '\n')
+              .replace(/••••/g, '')
+              .trim(),
+          );
+          return (
+            <View
+              key={`${sec.title}-${i}`}
+              style={[
+                styles.sectionCard,
+                { backgroundColor: softBg, borderColor: accent, borderLeftWidth: 4.5, gap: 6 },
+              ]}
+            >
+              <View style={styles.contextHeaderRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <View style={[styles.feedbackIconChip, { backgroundColor: iconBg }]}>
+                    <FbIcon size={14} color={labelColor} strokeWidth={2.6} />
+                  </View>
+                  <Text style={[styles.feedbackCardTitle, { color: labelColor }]}>
+                    {toSentenceCase(rawCleanTitle)}
+                  </Text>
+                </View>
+              </View>
+              {cleanedFbBody ? (
+                <Text style={[styles.sectionBody, { color: palette.textPrimary }]}>
+                  {cleanedFbBody}
+                </Text>
+              ) : null}
+              {sec.quotes.length > 0 ? (
+                <View style={{ gap: SPACING.xs + 2, marginTop: 2 }}>
+                  {sec.quotes.map((q, qi) => (
+                    <View
+                      key={qi}
+                      style={[
+                        styles.quoteBox,
+                        { backgroundColor: iconBg, borderLeftColor: accent, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.quoteText, { color: palette.textPrimary }]}>
+                        {cleanInlineEmoji(q.replace(/\\n/g, ' '))}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          );
+        }
 
         // Special styled feedback cards (Azure / Upgrade / Prudence)
         if (isAzure || isUpgrade || isPrudence) {
@@ -1331,7 +1468,7 @@ export function StructuredContent({
           rawCleanTitle &&
           !/^EXAMPLES\s*(\(\d+\))?/i.test(upperTitle) &&
           !upperTitle.includes('GRAMMAR') &&
-          !/[—\-–]\s*STEP\s+\d+\s+OF\s+\d+/i.test(rawCleanTitle);
+          !/[—\-–]\s*STEP\s+\d+\s*(?:OF|\/)\s*\d+/i.test(rawCleanTitle);
 
         const headerPartsMatch = rawCleanTitle.match(/^(?:(\d+)\.\s+)?(.+?)\s*[•·]\s*\[([^\]]+)\]\s*$/);
         const isHeaderTermIntro = Boolean(
@@ -1467,6 +1604,129 @@ export function StructuredContent({
                     </View>
                     <Text style={[styles.termIntroTitle, { color: palette.textPrimary }]}>
                       {blk.term}
+                    </Text>
+                  </View>
+                );
+              }
+              if (blk.kind === 'term_pron') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.termIntroCard,
+                      {
+                        backgroundColor: palette.cobaltSoft,
+                        borderColor: palette.cobalt,
+                        borderBottomColor: palette.cobaltLip,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.termIntroTitle, { color: palette.textPrimary }]}>
+                      {blk.term}
+                    </Text>
+                    <View style={styles.termPronMetaRow}>
+                      <View style={[styles.ipaChip, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                        <Volume2 size={12} color={palette.cobaltText} strokeWidth={2.5} />
+                        <Text style={[styles.ipaChipText, { color: palette.cobaltText }]}>
+                          {blk.ipa}
+                        </Text>
+                      </View>
+                      {blk.guide ? (
+                        <Text style={[styles.fieldSubGuide, { color: palette.textSecondary }]}>
+                          {blk.guide}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              }
+              if (blk.kind === 'focus_sound') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.focusSoundCard,
+                      {
+                        backgroundColor: palette.emeraldSoft,
+                        borderColor: palette.emerald,
+                        borderBottomColor: palette.emeraldLip,
+                      },
+                    ]}
+                  >
+                    <View style={styles.focusSoundTop}>
+                      <View style={[styles.contextIconChip, { backgroundColor: palette.emerald }]}>
+                        <Waves size={13} color={getReadableOnColor(palette.emerald)} strokeWidth={2.5} />
+                      </View>
+                      <BadgePill label={blk.badge} bg={palette.surface} fg={palette.emeraldText} />
+                    </View>
+                    <Text style={[styles.focusSoundTitle, { color: palette.textPrimary }]}>
+                      {blk.title}
+                    </Text>
+                    {blk.ipas.length > 0 ? (
+                      <View style={styles.ipaChipsWrap}>
+                        {blk.ipas.map((ip, ii) => (
+                          <View
+                            key={ii}
+                            style={[styles.ipaChip, { backgroundColor: palette.surface, borderColor: palette.border }]}
+                          >
+                            <Text style={[styles.ipaChipText, { color: palette.cobaltText }]}>{ip}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                    {blk.tip ? (
+                      <Text style={[styles.focusSoundTip, { color: palette.textSecondary }]}>
+                        {blk.tip}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              }
+              if (blk.kind === 'score_strip') {
+                return (
+                  <View key={bi} style={styles.scoreStripRow}>
+                    {blk.items.map((it, ii) => {
+                      const ratio = it.score / Math.max(1, it.outOf);
+                      const toneBg =
+                        ratio >= 0.8 ? palette.emeraldSoft : ratio >= 0.65 ? palette.cobaltSoft : palette.coralSoft;
+                      const toneBorder =
+                        ratio >= 0.8 ? palette.emerald : ratio >= 0.65 ? palette.cobalt : palette.coral;
+                      const toneText =
+                        ratio >= 0.8 ? palette.emeraldText : ratio >= 0.65 ? palette.cobaltText : palette.coralText;
+                      return (
+                        <View
+                          key={ii}
+                          style={[
+                            styles.scoreChipCard,
+                            { backgroundColor: palette.surface, borderColor: toneBorder },
+                          ]}
+                        >
+                          <Text numberOfLines={1} style={[styles.scoreChipLabel, { color: palette.textMuted }]}>
+                            {it.label}
+                          </Text>
+                          <View style={[styles.scoreValuePill, { backgroundColor: toneBg }]}>
+                            <Text style={[styles.scoreChipVal, { color: toneText }]}>
+                              {`${it.score}/${it.outOf}`}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                );
+              }
+              if (blk.kind === 'audio_instruction') {
+                return (
+                  <View
+                    key={bi}
+                    style={[
+                      styles.tipStrip,
+                      { backgroundColor: palette.cobaltSoft, borderColor: palette.cobalt },
+                    ]}
+                  >
+                    <Headphones size={14} color={palette.cobaltText} strokeWidth={2.5} style={{ marginTop: 2 }} />
+                    <Text style={[styles.tipStripText, { color: palette.cobaltText }]}>
+                      {blk.text}
                     </Text>
                   </View>
                 );
@@ -1732,17 +1992,78 @@ export function StructuredContent({
 
             {sec.quotes.length > 0 ? (
               <View style={{ gap: SPACING.sm }}>
-                {sec.quotes.map((q, qi) => (
-                  <View
-                    key={qi}
-                    style={[
-                      styles.quoteBox,
-                      { backgroundColor: palette.surfaceElevated, borderLeftColor: palette.cobalt, borderColor: palette.border },
-                    ]}
-                  >
-                    <Text style={[styles.quoteText, { color: palette.textPrimary }]}>{q}</Text>
-                  </View>
-                ))}
+                {sec.quotes.map((q, qi) => {
+                  const cleanQ = cleanInlineEmoji(q.replace(/\\n/g, ' ').trim());
+                  const numMatch = cleanQ.match(/^(\d+)\.\s*(.+)$/);
+                  const indexNum = numMatch?.[1];
+                  let body = numMatch ? numMatch[2].trim() : cleanQ;
+                  const tagMatch = body.match(/\[([a-z][a-z\s\-]{1,18})\]/i);
+                  const toneTag = tagMatch ? toSentenceCase(tagMatch[1].trim()) : undefined;
+                  if (tagMatch) {
+                    body = body.replace(tagMatch[0], '').replace(/\s{2,}/g, ' ').trim();
+                  }
+                  const isDrill = Boolean(indexNum || toneTag);
+
+                  if (isDrill) {
+                    const tokens = body.split(/(\s+)/);
+                    return (
+                      <View
+                        key={qi}
+                        style={[
+                          styles.drillCard,
+                          {
+                            backgroundColor: palette.surfaceElevated,
+                            borderColor: palette.border,
+                            borderLeftColor: palette.cobalt,
+                          },
+                        ]}
+                      >
+                        <View style={styles.drillTopRow}>
+                          {indexNum ? (
+                            <View style={[styles.drillNumBadge, { backgroundColor: palette.cobalt }]}>
+                              <Text style={[styles.drillNumText, { color: getReadableOnColor(palette.cobalt) }]}>
+                                {indexNum}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {toneTag ? (
+                            <BadgePill label={toneTag} bg={palette.violetSoft} fg={palette.violetText} />
+                          ) : null}
+                        </View>
+                        <Text style={[styles.drillSentence, { color: palette.textPrimary }]}>
+                          {tokens.map((tok, ti) => {
+                            const bare = tok.replace(/[^A-Za-z']/g, '');
+                            const isStressed = bare.length >= 2 && bare === bare.toUpperCase() && /[A-Z]/.test(bare);
+                            return (
+                              <Text
+                                key={ti}
+                                style={
+                                  isStressed
+                                    ? { color: palette.cobaltText, fontWeight: '900' }
+                                    : undefined
+                                }
+                              >
+                                {tok}
+                              </Text>
+                            );
+                          })}
+                        </Text>
+                      </View>
+                    );
+                  }
+
+                  return (
+                    <View
+                      key={qi}
+                      style={[
+                        styles.quoteBox,
+                        { backgroundColor: palette.surfaceElevated, borderLeftColor: palette.cobalt, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.quoteText, { color: palette.textPrimary }]}>{cleanQ}</Text>
+                    </View>
+                  );
+                })}
               </View>
             ) : null}
 
@@ -1946,6 +2267,124 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: -0.3,
     lineHeight: 28,
+  },
+  termPronMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  ipaChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  ipaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  ipaChipText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    fontFamily: MONO_FONT,
+  },
+  focusSoundCard: {
+    borderWidth: 1.5,
+    borderBottomWidth: 3.5,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    gap: 7,
+  },
+  focusSoundTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  focusSoundTitle: {
+    fontSize: 15.5,
+    fontWeight: '900',
+    lineHeight: 21,
+  },
+  focusSoundTip: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  scoreStripRow: {
+    flexDirection: 'row',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+  scoreChipCard: {
+    flexBasis: '29%',
+    flexGrow: 1,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    alignItems: 'center',
+    gap: 4,
+  },
+  scoreChipLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  scoreValuePill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+  },
+  scoreChipVal: {
+    fontSize: 13,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  feedbackIconChip: {
+    width: 26,
+    height: 26,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feedbackCardTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: -0.1,
+  },
+  drillCard: {
+    borderWidth: 1,
+    borderLeftWidth: 4,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: 7,
+  },
+  drillTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  drillNumBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drillNumText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    fontFamily: MONO_FONT,
+  },
+  drillSentence: {
+    fontSize: 14.5,
+    lineHeight: 21.5,
+    fontWeight: '600',
   },
   metaBadgesWrap: {
     flexDirection: 'row',
