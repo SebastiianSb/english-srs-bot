@@ -1809,10 +1809,13 @@ class AITutor:
             )
 
             if idx == 1:
+                t_count = len(terms)
+                t_unit = "TERM" if t_count == 1 else "TERMS"
+                t_mins = max(5, t_count * 5)
                 header_prefix = (
-                    "🔥 <b>STREET &amp; REAL-LIFE ENGLISH</b>  •  <code>[3 TERMS • 15-MIN]</code>\n<code>───────────────</code>\n\n"
+                    f"🔥 <b>STREET &amp; REAL-LIFE ENGLISH</b>  •  <code>[{t_count} {t_unit} • {t_mins}-MIN]</code>\n<code>───────────────</code>\n\n"
                     if mode == "street"
-                    else "📘 <b>DAILY VOCABULARY</b>  •  <code>[3 TERMS • 15-MIN]</code>\n<code>───────────────</code>\n\n"
+                    else f"📘 <b>DAILY VOCABULARY</b>  •  <code>[{t_count} {t_unit} • {t_mins}-MIN]</code>\n<code>───────────────</code>\n\n"
                 )
             else:
                 header_prefix = ""
@@ -1998,24 +2001,26 @@ class AITutor:
         connector_subtype: str | None = None,
         include_connector_slot: bool | None = None,
         assigned_category_indices: list[int] | None = None,
+        target_count: int = 3,
     ) -> dict[str, Any]:
         """
-        Genera 3 términos nuevos mezclando aleatoriamente las categorías existentes junto con la cola del usuario (/add).
+        Genera `target_count` (1–3) términos nuevos mezclando aleatoriamente las categorías existentes junto con la cola del usuario (/add).
         Opción A para Conectores/Marcadores: en ~40% de las sesiones estándar (y máximo 1 slot por sesión),
         asigna 1 espacio rotativo entre Sentence Starter -> Linking/Transition Word -> Discourse Marker (B2-C1),
         dejando los demás slots para vocabulario sustantivo.
-        Si `mode="street"`, dedica los 3 espacios exclusivamente a expresiones reales de /street con semáforo de prudencia.
+        Si `mode="street"`, dedica los espacios exclusivamente a expresiones reales de /street con semáforo de prudencia.
         """
         clean_mode = "street" if str(mode or "").strip().lower() in ("street", "raw") else "standard"
+        goal_n = max(1, min(3, int(target_count or 3)))
         all_existing = sorted({str(t).strip() for t in (existing_terms or []) if str(t).strip()}, key=str.lower)
         excluded_str = ", ".join(all_existing) if all_existing else "None yet"
         custom_list = (
             []
             if clean_mode == "street"
-            else [w.strip() for w in (queued_custom_terms or []) if w.strip()][:3]
+            else [w.strip() for w in (queued_custom_terms or []) if w.strip()][:goal_n]
         )
 
-        ai_needed = max(0, 3 - len(custom_list))
+        ai_needed = max(0, goal_n - len(custom_list))
         used_connector_slot = False
         picked_categories: list[str] = []
         used_category_indices: list[int] = []
@@ -2104,7 +2109,7 @@ class AITutor:
                     f"- TERM {s_idx} MUST BE a fresh, genuinely useful, HIGH-FREQUENCY modern **GENERALIZED INTERNATIONAL ENGLISH** item from this category: **{cleaned_cat}** (NEVER pick obscure archaic, medieval, or hyper-niche literary words; treat `(e.g., ...)` ONLY as vibe inspiration — prefer a fresh expression not listed there!)."
                 )
         selection_instruction = (
-            "Generate EXACTLY 3 terms following these randomized slot assignments "
+            f"Generate EXACTLY {goal_n} term(s) following these randomized slot assignments "
             "(prioritizing high-frequency, widely used modern international English across all AI-selected slots; "
             "if a slot comes from the user's personal study queue, teach it faithfully in its authentic real-world context).\n"
             f"COMPLETE EXCLUSION LIST — DO NOT REPEAT ANY OF THESE {len(all_existing)} TERMS, NOR ANY CONJUGATION, TENSE, PLURAL, OR PREPOSITION VARIANT "
@@ -2151,8 +2156,8 @@ RANDOMLY ASSIGNED TENSES/FORMS FOR EACH TERM'S 3 EXAMPLE BOXES (so the user read
 DYNAMIC CHALLENGE FORMAT FOR STEP 1 (TERM 1):
 {step1_archetype}
 
-Fill the structured JSON accurately for all 3 terms:
-- `terms`: array of EXACTLY 3 objects. For each object:
+Fill the structured JSON accurately for all {goal_n} term(s):
+- `terms`: array of EXACTLY {goal_n} object(s). For each object:
   * `term`: the English full idiom, spoken chunk, phrasal verb, collocation, sentence starter, linking/transition word, discourse marker, slang, emotional/dating/banter expression, or C1 word.
   * `type`: exact category label (e.g., `full idiom`, `spoken chunk`, `phrasal verb`, `collocation`, `sentence starter`, `linking word`, `discourse marker`, `everyday slang`, `dating slang`, `anger / venting`, `banter / insult`, `gut reaction`, `adjective`, `verb`, `noun`).
   * `pronunciation`: clean IPA transcription (without outer slashes, e.g., `pæs baɪ`).

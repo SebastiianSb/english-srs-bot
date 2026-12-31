@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Coffee,
   Flame,
   History,
   Layers,
@@ -11,7 +12,7 @@ import {
   Target,
 } from 'lucide-react-native';
 import React from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AmbientGlow } from '../components/ui/AmbientGlow';
 import { AudioPlayChip } from '../components/audio/AudioPlayerControls';
 import {
@@ -87,6 +88,7 @@ export function TodayScreen() {
     refreshAll,
     refreshWidget,
     startModule,
+    runAction,
     openModal,
     setActiveTab,
   } = useApp();
@@ -266,6 +268,27 @@ export function TodayScreen() {
           });
         }
 
+        const pacing = state.pacing;
+        const dayOffActive = Boolean(pacing?.day_off_active);
+        const deferredCount = Number(pacing?.deferred_count ?? 0);
+        const dailyCap = Number(pacing?.daily_cap ?? 8);
+
+        const triggerDayOff = () => {
+          Alert.alert(
+            'Take a day off?',
+            `Protects your ${state.streak_current}d streak, spreads today's pending terms across the next 3–7 days (max ${dailyCap}/day), and mutes automated challenges for today. Zero terms are lost.`,
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Activate Day off',
+                onPress: () => {
+                  void runAction({ action: 'day_off' });
+                },
+              },
+            ],
+          );
+        };
+
         if (pendingCards.length === 0) {
           return (
             <View
@@ -277,23 +300,31 @@ export function TodayScreen() {
               <View style={styles.compactHeroTop}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                   <View style={[styles.caughtUpIcon, { backgroundColor: palette.emerald }]}>
-                    <CheckCircle2 size={20} color={palette.cyanOnSolid} strokeWidth={2.6} />
+                    {dayOffActive ? (
+                      <Coffee size={19} color={palette.cyanOnSolid} strokeWidth={2.5} />
+                    ) : (
+                      <CheckCircle2 size={20} color={palette.cyanOnSolid} strokeWidth={2.6} />
+                    )}
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.caughtUpEyebrow, { color: palette.emeraldText }]}>
-                      All caught up · Al día
+                      {dayOffActive ? 'Day off active · Streak protected' : 'All caught up · Al día'}
                     </Text>
                     <Text numberOfLines={1} style={[styles.caughtUpTitle, { color: palette.textPrimary }]}>
-                      Nothing pending right now
+                      {dayOffActive ? 'Enjoy your rest day' : 'Nothing pending right now'}
                     </Text>
                   </View>
                 </View>
                 <BadgePill label={scheduledTimeClean} bg={palette.surface} fg={palette.emeraldText} mono />
               </View>
               <Text style={[styles.caughtUpNote, { color: palette.textSecondary }]}>
-                {nextScheduled?.isTomorrow
-                  ? `Next session is ${heroMod?.title ?? 'Spaced Review'} tomorrow at ${scheduledTimeClean}. Want to jump ahead?`
-                  : `Next scheduled: ${heroMod?.title ?? 'Spaced Review'} at ${scheduledTimeClean}. Want to start early?`}
+                {dayOffActive
+                  ? deferredCount > 0
+                    ? `Automated reminders are muted today. ${deferredCount} terms are spread gently over the next 3–7 days (max ${dailyCap}/day).`
+                    : 'Automated reminders are muted today. Your streak is safe!'
+                  : nextScheduled?.isTomorrow
+                    ? `Next session is ${heroMod?.title ?? 'Spaced Review'} tomorrow at ${scheduledTimeClean}. Want to jump ahead?`
+                    : `Next scheduled: ${heroMod?.title ?? 'Spaced Review'} at ${scheduledTimeClean}. Want to start early?`}
               </Text>
               <View style={styles.compactHeroActions}>
                 <TactileButton
@@ -326,17 +357,36 @@ export function TodayScreen() {
               <Text style={[styles.pendingHeaderLabel, { color: palette.textMuted }]}>
                 Pending ({pendingCards.length})
               </Text>
-              <Pressable
-                onPress={() => {
-                  triggerHaptic('light');
-                  openModal({ type: 'history' });
-                }}
-                style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
-              >
-                <History size={13} color={palette.textSecondary} strokeWidth={2.4} />
-                <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>History</Text>
-              </Pressable>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {!dayOffActive ? (
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('light');
+                      triggerDayOff();
+                    }}
+                    style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+                  >
+                    <Coffee size={13} color={palette.amberText} strokeWidth={2.4} />
+                    <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>Day off</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    openModal({ type: 'history' });
+                  }}
+                  style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+                >
+                  <History size={13} color={palette.textSecondary} strokeWidth={2.4} />
+                  <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>History</Text>
+                </Pressable>
+              </View>
             </View>
+            {deferredCount > 0 ? (
+              <Text style={[styles.pacingHintText, { color: palette.textMuted }]}>
+                {`Daily cap: ${dailyCap}/day · ${deferredCount} extra term(s) spread gently over the next 3–7 days (nothing lost).`}
+              </Text>
+            ) : null}
             {pendingCards.map((card) => (
               <View
                 key={card.key}
@@ -657,6 +707,12 @@ const styles = StyleSheet.create({
   historyPillText: {
     fontSize: 11.5,
     fontWeight: '800',
+  },
+  pacingHintText: {
+    fontSize: 12,
+    fontWeight: '600',
+    paddingHorizontal: 2,
+    lineHeight: 16,
   },
   caughtUpIcon: {
     width: 34,

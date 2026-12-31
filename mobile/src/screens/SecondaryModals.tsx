@@ -2,6 +2,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  Coffee,
   Monitor,
   Moon,
   Palette as PaletteIcon,
@@ -16,6 +17,7 @@ import {
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -70,6 +72,7 @@ export function SettingsModal() {
     closeModal,
     showToast,
     state,
+    runAction,
   } = useApp();
 
   const [urlInput, setUrlInput] = useState(config.baseUrl);
@@ -457,6 +460,56 @@ export function SettingsModal() {
             style={{ marginTop: SPACING.md }}
             onPress={() => void handleTestNotif()}
           />
+        </TactileCard>
+
+        {/* Daily Pacing & Day off */}
+        <TactileCard palette={palette}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Coffee size={18} color={palette.amberText} strokeWidth={2.5} />
+              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Daily pacing & day off</Text>
+            </View>
+            <BadgePill
+              label={`${state.pacing?.daily_cap ?? 8}/day`}
+              bg={palette.cobaltSoft}
+              fg={palette.cobaltText}
+              mono
+            />
+          </View>
+          <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+            {state.pacing?.day_off_active
+              ? 'Day off is active today. Your streak is protected and automated challenges are muted.'
+              : state.pacing && state.pacing.deferred_count > 0
+                ? `${state.pacing.deferred_count} extra term(s) are gently spread across the next 3–7 days so your backlog never snowballs.`
+                : 'If you miss days, extra terms are spread smoothly over 3–7 days (max 8/day) — zero terms are ever lost.'}
+          </Text>
+          {state.pacing?.day_off_active ? (
+            <BadgePill label="Day off active today" bg={palette.emeraldSoft} fg={palette.emeraldText} />
+          ) : (
+            <TactileButton
+              title="Take a day off (protect streak)"
+              variant="secondary"
+              compact
+              fullWidth
+              palette={palette}
+              icon={<Coffee size={15} color={palette.amberText} strokeWidth={2.5} />}
+              onPress={() => {
+                Alert.alert(
+                  'Take a day off?',
+                  `Protects your ${state.streak_current}d streak, spreads today's pending terms across 3–7 days (max ${state.pacing?.daily_cap ?? 8}/day), and mutes automated reminders today.`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Activate Day off',
+                      onPress: () => {
+                        void runAction({ action: 'day_off' });
+                      },
+                    },
+                  ],
+                );
+              }}
+            />
+          )}
         </TactileCard>
 
         {/* Clean Human-Readable Snapshot */}

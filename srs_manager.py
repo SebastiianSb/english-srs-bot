@@ -791,6 +791,7 @@ class SRSManager:
         record["interval_days"] = new_interval
         record["next_review_date"] = next_date_str
         record["status"] = new_status
+        record.pop("deferred_backlog", None)
 
         if log_activity:
             self.record_daily_activity("reviews", count=1, save_now=False)
@@ -1821,6 +1822,7 @@ class SRSManager:
                     rec["interval_days"] = 1
                     rec["old_interval_days"] = old_i
                     rec["status"] = "learning"
+                    rec.pop("deferred_backlog", None)
                     next_pretty = self.format_review_date_en(tomorrow_str)
                     srs_updates_plain.append(f"• {term_upper}: {old_i}d -> 1d (Next: {next_pretty} · Quiz cap){leech_tag}")
                     srs_updates_html.append(f"• <b><u>{term_upper}</u></b>: <code>{old_i}d</code> ➔ <code>1d</code> (Next: <code>{next_pretty}</code> · pending /review){leech_tag}")
@@ -2345,12 +2347,173 @@ class SRSManager:
                 lines.append(f"🔥 <b>{name.upper()}</b>")
         return "\n".join(lines) if lines else "🔥 <b>C1 English Practice Ready</b>"
 
+    def _ensure_daily_pacing(self) -> dict[str, Any]:
+        raw = self.data.get("daily_pacing")
+        if not isinstance(raw, dict):
+            raw = {}
+        pacing = {
+            "daily_review_cap": max(3, min(30, int(raw.get("daily_review_cap", 8) or 8))),
+            "last_rebalance_date": str(raw.get("last_rebalance_date", "") or ""),
+            "last_moved_count": int(raw.get("last_moved_count", 0) or 0),
+            "day_off_date": str(raw.get("day_off_date", "") or ""),
+            "day_off_dates": [str(d) for d in (raw.get("day_off_dates") or []) if d][-30:],
+        }
+        self.data["daily_pacing"] = pacing
+        return pacing
+
+    @_synchronized
+    def is_day_off_today(self) -> bool:
+        pacing = self._ensure_daily_pacing()
+        return pacing["day_off_date"] == self._today_str()
+
+    @_synchronized
+    def get_pacing_state(self) -> dict[str, Any]:
+        pacing = self._ensure_daily_pacing()
+        today_str = self._today_str()
+        terms = list(self.data.get("terms", {}).values())
+        due_today = sum(1 for t in terms if str(t.get("next_review_date") or "9999-12-31") <= today_str)
+        deferred_count = sum(1 for t in terms if t.get("deferred_backlog"))
+        return {
+            "daily_cap": pacing["daily_review_cap"],
+            "day_off_active": pacing["day_off_date"] == today_str,
+            "day_off_date": pacing["day_off_date"],
+            "deferred_count": deferred_count,
+            "last_moved_count": pacing["last_moved_count"] if pacing["last_rebalance_date"] == today_str else 0,
+            "last_rebalance_date": pacing["last_rebalance_date"],
+            "due_today": due_today,
+        }
+
+    @_synchronized
+    def rebalance_overdue_terms(
+        self,
+        daily_cap: int | None = None,
+        *,
+        force: bool = False,
+        include_today: bool = False,
+        save_now: bool = True,
+        sync_cloud: bool = True,
+    ) -> dict[str, Any]:
+        """
+        Reparte suavemente los términos vencidos que exceden `daily_cap` entre los próximos 3–7+ días
+        sin perder ni un solo término ni sus parámetros FSRS (stability/difficulty/reviews).
+        Prioriza hoy los leeches, marcados difíciles y más débiles.
+        """
+        pacing = self._ensure_daily_pacing()
+        cap = max(3, min(30, int(daily_cap or pacing["daily_review_cap"] or 8)))
+        today = datetime.now(BOGOTA_TZ).date()
+        today_str = today.strftime("%Y-%m-%d")
+        terms_map = self.data.get("terms", {})
+        if not isinstance(terms_map, dict) or not terms_map:
+            return {"moved_count": 0, "kept_today": 0, "daily_cap": cap}
+
+        due_items = [
+            rec
+            for rec in terms_map.values()
+            if isinstance(rec, dict) and str(rec.get("next_review_date") or "9999-12-31") <= today_str
+        ]
+
+        # Avoid silently wiping normal same-day 'Again' retries unless it's a new day, forced, or a large spike
+        if not force and pacing["last_rebalance_date"] == today_str and len(due_items) <= cap + 4:
+            return {"moved_count": 0, "kept_today": len(due_items), "daily_cap": cap}
+
+        keep_limit = 0 if include_today else cap
+        if len(due_items) <= keep_limit:
+            pacing["last_rebalance_date"] = today_str
+            pacing["last_moved_count"] = 0
+            if save_now:
+                self.save(sync_cloud=sync_cloud)
+            return {"moved_count": 0, "kept_today": len(due_items), "daily_cap": cap}
+
+        def _urgency_rank(rec: dict[str, Any]) -> tuple[Any, ...]:
+            raw_d = str(rec.get("next_review_date") or "9999-12-31").replace("-", "")[:8]
+            date_num = int(raw_d) if raw_d.isdigit() else 99991231
+            return (
+                1 if rec.get("user_flagged_hard") else 0,
+                1 if rec.get("is_leech") else 0,
+                self._term_weakness_score(rec),
+                int(rec.get("fail_count", 0) or 0) + int(rec.get("quiz_fails", 0) or 0),
+                -float(rec.get("stability", 1.0) or 1.0),
+                -date_num,
+            )
+
+        # Ordenar por urgencia: los más críticos se quedan hoy
+        due_items.sort(key=_urgency_rank, reverse=True)
+        # Re-ordenar empate por fecha más vieja primero para mantener equidad
+        keep_today = due_items[:keep_limit]
+        overflow = due_items[keep_limit:]
+
+        # Contar carga ya agendada en cada día futuro
+        day_loads: dict[str, int] = {}
+        overflow_ids = {id(r) for r in overflow}
+        for rec in terms_map.values():
+            if not isinstance(rec, dict) or id(rec) in overflow_ids:
+                continue
+            d_str = str(rec.get("next_review_date") or "")
+            if d_str > today_str:
+                day_loads[d_str] = day_loads.get(d_str, 0) + 1
+
+        moved = 0
+        for rec in overflow:
+            # Buscar el primer día desde mañana hasta +30d que aún tenga cupo < cap
+            chosen_date_str = ""
+            for offset in range(1, 31):
+                cand = (today + timedelta(days=offset)).strftime("%Y-%m-%d")
+                if day_loads.get(cand, 0) < cap:
+                    chosen_date_str = cand
+                    break
+            if not chosen_date_str:
+                chosen_date_str = (today + timedelta(days=7)).strftime("%Y-%m-%d")
+            rec["next_review_date"] = chosen_date_str
+            rec["deferred_backlog"] = True
+            day_loads[chosen_date_str] = day_loads.get(chosen_date_str, 0) + 1
+            moved += 1
+
+        for rec in keep_today:
+            rec.pop("deferred_backlog", None)
+
+        pacing["last_rebalance_date"] = today_str
+        pacing["last_moved_count"] = moved
+        if save_now:
+            self.save(sync_cloud=sync_cloud)
+        return {"moved_count": moved, "kept_today": len(keep_today), "daily_cap": cap}
+
+    @_synchronized
+    def ensure_daily_rebalance(self, *, save_now: bool = True, sync_cloud: bool = True) -> dict[str, Any]:
+        if self.is_day_off_today():
+            return {"moved_count": 0, "kept_today": 0, "daily_cap": self._ensure_daily_pacing()["daily_review_cap"]}
+        return self.rebalance_overdue_terms(force=False, include_today=False, save_now=save_now, sync_cloud=sync_cloud)
+
+    @_synchronized
+    def activate_day_off(self, *, save_now: bool = True, sync_cloud: bool = True) -> dict[str, Any]:
+        """Activa Día Libre hoy: protege la racha, reparte todos los pendientes de hoy desde mañana (<= cap/día)."""
+        pacing = self._ensure_daily_pacing()
+        today_str = self._today_str()
+        pacing["day_off_date"] = today_str
+        if today_str not in pacing["day_off_dates"]:
+            pacing["day_off_dates"].append(today_str)
+            pacing["day_off_dates"] = pacing["day_off_dates"][-30:]
+        res = self.rebalance_overdue_terms(
+            daily_cap=pacing["daily_review_cap"],
+            force=True,
+            include_today=True,
+            save_now=save_now,
+            sync_cloud=sync_cloud,
+        )
+        streak_raw = self.data.get("streak")
+        cur_streak = int((streak_raw or {}).get("current", 0) or 0) if isinstance(streak_raw, dict) else 0
+        return {
+            **res,
+            "day_off_date": today_str,
+            "streak_protected": cur_streak,
+        }
+
     @_synchronized
     def update_daily_streak(self, *, save_now: bool = False, sync_cloud: bool = True) -> int:
-        """Actualiza y devuelve la racha de días consecutivos practicando."""
+        """Actualiza y devuelve la racha de días consecutivos practicando (respetando días libres / freeze)."""
         today = datetime.now(BOGOTA_TZ).date()
         today_str = today.strftime("%Y-%m-%d")
         yesterday_str = (today - timedelta(days=1)).strftime("%Y-%m-%d")
+        day_off_set = set(self._ensure_daily_pacing().get("day_off_dates") or [])
 
         streak = self.data.get("streak")
         if not isinstance(streak, dict):
@@ -2360,9 +2523,22 @@ class SRSManager:
         current = int(streak.get("current", 0) or 0)
         best = int(streak.get("best", 0) or 0)
 
+        # Caminar hacia atrás desde ayer saltando días libres protegidos
+        bridged = False
+        probe = today - timedelta(days=1)
+        for _ in range(30):
+            probe_str = probe.strftime("%Y-%m-%d")
+            if last_date == probe_str:
+                bridged = True
+                break
+            if probe_str in day_off_set:
+                probe -= timedelta(days=1)
+                continue
+            break
+
         if last_date == today_str:
             pass  # Ya practicó hoy, mantiene racha
-        elif last_date == yesterday_str:
+        elif last_date == yesterday_str or bridged:
             current += 1
         else:
             current = 1

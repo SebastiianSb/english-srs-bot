@@ -248,6 +248,16 @@ export interface StatsPayload {
   words: WordSummary[];
 }
 
+export interface PacingPayload {
+  daily_cap: number;
+  day_off_active: boolean;
+  day_off_date: string;
+  deferred_count: number;
+  last_moved_count: number;
+  last_rebalance_date: string;
+  due_today: number;
+}
+
 export interface DesktopState {
   ok: boolean;
   state_version: number;
@@ -257,6 +267,7 @@ export interface DesktopState {
   has_active: boolean;
   due_today: number;
   streak_current: number;
+  pacing?: PacingPayload;
   active_challenge: ActiveChallenge | null;
   chat_history: ChatHistoryItem[];
   reading: ReadingPayload | null;

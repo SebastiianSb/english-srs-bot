@@ -38,6 +38,15 @@ export const DEMO_STATE: DesktopState = {
   has_active: true,
   due_today: 7,
   streak_current: 12,
+  pacing: {
+    daily_cap: 8,
+    day_off_active: false,
+    day_off_date: '',
+    deferred_count: 0,
+    last_moved_count: 0,
+    last_rebalance_date: dateOffset(0),
+    due_today: 7,
+  },
   active_challenge: {
     session_type: 'new',
     session_title: 'Daily C1 Session',

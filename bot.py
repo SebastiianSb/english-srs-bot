@@ -76,7 +76,21 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 BOGOTA_TZ = pytz.timezone("America/Bogota")
-MAX_OVERDUE_BEFORE_PAUSE = 6
+DEFAULT_DAILY_REVIEW_CAP = 8
+BACKLOG_DOWNSIZE_2_THRESHOLD = 16
+BACKLOG_DOWNSIZE_1_THRESHOLD = 21
+BACKLOG_PAUSE_NEW_THRESHOLD = 26
+
+
+def _new_terms_target_for_backlog(deferred_count: int) -> int:
+    """Devuelve cuántos términos nuevos entregar hoy según el excedente diferido en cola."""
+    if deferred_count >= BACKLOG_PAUSE_NEW_THRESHOLD:
+        return 0
+    if deferred_count >= BACKLOG_DOWNSIZE_1_THRESHOLD:
+        return 1
+    if deferred_count >= BACKLOG_DOWNSIZE_2_THRESHOLD:
+        return 2
+    return 3
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -608,6 +622,8 @@ def _should_run_scheduled_job(
     """Evita choques entre horario de semana y horario de festivos/fines de semana en crons automáticos."""
     if silent or chat_id is not None or not schedule_mode:
         return True
+    if srs.is_day_off_today():
+        return False
     consolidation = is_consolidation_day()
     if schedule_mode == "weekday":
         return not consolidation
@@ -916,6 +932,8 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
     """Construye snapshot seguro en texto plano para el plugin de Omarchy."""
     feed = srs._ensure_desktop_feed()
     active = srs.get_active_challenge()
+    srs.ensure_daily_rebalance(save_now=True, sync_cloud=True)
+    pacing_state = srs.get_pacing_state()
     stats = srs.get_stats_summary()
     quiz = srs.get_reading_quiz()
     quiz_unfinished = bool(
@@ -948,6 +966,7 @@ def _build_desktop_state(brief: bool = False) -> dict[str, Any]:
         "has_active": bool(active),
         "due_today": int(stats.get("due_today", 0)),
         "streak_current": int(stats.get("streak_current", 0)),
+        "pacing": pacing_state,
     }
     if brief:
         return base
@@ -1571,6 +1590,24 @@ async def _dispatch_desktop_action(body: dict[str, Any]) -> dict[str, Any]:
         await asyncio.to_thread(srs.flush_cloud)
         _sync_dynamic_scheduler(BOT_APP)
         result_note = "Schedule reset to defaults."
+    elif action == "day_off":
+        res = srs.activate_day_off(save_now=False, sync_cloud=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        moved = int(res.get("moved_count", 0) or 0)
+        prot = int(res.get("streak_protected", 0) or 0)
+        result_note = (
+            f"Day off active! Streak protected ({prot}d) · "
+            f"{moved} term(s) spread smoothly over the next 3–7 days (max {res['daily_cap']}/day)."
+        )
+    elif action == "rebalance_now":
+        res = srs.rebalance_overdue_terms(force=True, include_today=False, save_now=False, sync_cloud=False)
+        srs.save(sync_cloud=False)
+        await asyncio.to_thread(srs.flush_cloud)
+        moved = int(res.get("moved_count", 0) or 0)
+        result_note = (
+            f"Rebalanced! {res['kept_today']} kept for today · {moved} spread over upcoming days (max {res['daily_cap']}/day)."
+        )
     elif action == "clear_chat":
         srs.clear_desktop_chat(save_now=True)
         result_note = "Chat history cleared."
@@ -2688,8 +2725,10 @@ async def job_prewarm_new_terms(
     if schedule_mode is None and clean_mode == "standard" and is_consolidation_day():
         return
     try:
-        stats = srs.get_stats_summary()
-        if stats.get("due_today", 0) >= MAX_OVERDUE_BEFORE_PAUSE:
+        srs.ensure_daily_rebalance(save_now=True, sync_cloud=True)
+        pacing = srs.get_pacing_state()
+        target_n = _new_terms_target_for_backlog(int(pacing.get("deferred_count", 0) or 0))
+        if target_n <= 0:
             return
         existing = srs.get_all_existing_terms()
         queue_snapshot = list(srs.get_custom_queue())
@@ -2702,10 +2741,11 @@ async def job_prewarm_new_terms(
             picked_from_queue: list[str] = []
         else:
             q_len = len(queue_snapshot)
-            if q_len >= 3:
-                take_n = random.choices([0, 1, 2, 3], weights=[0.20, 0.35, 0.30, 0.15], k=1)[0]
+            if q_len >= target_n:
+                weights = [0.20, 0.35, 0.30, 0.15][: target_n + 1]
+                take_n = random.choices(list(range(target_n + 1)), weights=weights, k=1)[0]
             elif q_len == 2:
-                take_n = random.choices([0, 1, 2], weights=[0.30, 0.45, 0.25], k=1)[0]
+                take_n = random.choices([0, 1, min(2, target_n)], weights=[0.30, 0.45, 0.25], k=1)[0]
             elif q_len == 1:
                 take_n = random.choices([0, 1], weights=[0.45, 0.55], k=1)[0]
             else:
@@ -2713,7 +2753,7 @@ async def job_prewarm_new_terms(
             picked_from_queue = random.sample(queue_snapshot, take_n) if take_n > 0 else []
 
         total_cats = len(STREET_RAW_CATEGORIES) if clean_mode == "street" else len(CORE_NEW_TERM_CATEGORIES)
-        assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, 3 - len(picked_from_queue)))
+        assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, target_n - len(picked_from_queue)))
         result = await _call_with_async_retry(
             tutor.generate_morning_new_terms,
             existing,
@@ -2724,6 +2764,7 @@ async def job_prewarm_new_terms(
             next_review_label=next_review_label,
             connector_subtype=connector_subtype,
             assigned_category_indices=assigned_cat_indices,
+            target_count=target_n,
             silent=True,
         )
         if result.get("terms") and result.get("message"):
@@ -2778,14 +2819,18 @@ async def job_morning_new_terms(
         return
     queued_custom_terms: list[str] = []
     popped_live = False
+    target_n = 3
     try:
         if not force_new:
-            stats = srs.get_stats_summary()
-            due_count = stats.get("due_today", 0)
-            if due_count >= MAX_OVERDUE_BEFORE_PAUSE:
+            srs.ensure_daily_rebalance(save_now=True, sync_cloud=True)
+            pacing = srs.get_pacing_state()
+            deferred_count = int(pacing.get("deferred_count", 0) or 0)
+            target_n = _new_terms_target_for_backlog(deferred_count)
+            if target_n <= 0:
                 pause_notice = (
-                    f"⚠️ <b>SMART BACKLOG PAUSE ({due_count} TERMS DUE)</b>\n\n"
-                    "We are pausing new words today so you can review your pending words first."
+                    f"⚠️ <b>SMART BACKLOG PAUSE ({deferred_count} TERMS IN BUFFER)</b>\n\n"
+                    f"We're keeping your daily load at <b>{pacing['daily_cap']}/day</b> and pausing new words "
+                    "until your overflow drops below 26. Zero terms are lost — let's do a light review first!"
                 )
                 if not silent and app:
                     await send_long_message(app.bot, target_chat, pause_notice, disable_notification=True)
@@ -2793,7 +2838,7 @@ async def job_morning_new_terms(
                 return
 
         result: dict[str, Any] | None = None
-        if (is_automated or use_pregen) and not silent:
+        if (is_automated or use_pregen) and not silent and target_n == 3:
             cached_pkg = _pop_pregen(f"new_terms:{clean_mode}")
             if cached_pkg:
                 current_q = srs.get_custom_queue()
@@ -2819,10 +2864,11 @@ async def job_morning_new_terms(
             connector_subtype = srs.get_next_connector_subtype(advance=False)
 
             if clean_mode != "street":
-                if len(queue) >= 3:
-                    take_from_queue = random.choices([0, 1, 2, 3], weights=[0.20, 0.35, 0.30, 0.15], k=1)[0]
+                if len(queue) >= target_n:
+                    weights = [0.20, 0.35, 0.30, 0.15][: target_n + 1]
+                    take_from_queue = random.choices(list(range(target_n + 1)), weights=weights, k=1)[0]
                 elif len(queue) == 2:
-                    take_from_queue = random.choices([0, 1, 2], weights=[0.30, 0.45, 0.25], k=1)[0]
+                    take_from_queue = random.choices([0, 1, min(2, target_n)], weights=[0.30, 0.45, 0.25], k=1)[0]
                 elif len(queue) == 1:
                     take_from_queue = random.choices([0, 1], weights=[0.45, 0.55], k=1)[0]
                 else:
@@ -2833,7 +2879,7 @@ async def job_morning_new_terms(
                     popped_live = True
 
             total_cats = len(STREET_RAW_CATEGORIES) if clean_mode == "street" else len(CORE_NEW_TERM_CATEGORIES)
-            assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, 3 - len(queued_custom_terms)))
+            assigned_cat_indices = srs.peek_category_deck(clean_mode, total_cats, max(0, target_n - len(queued_custom_terms)))
             result = await _call_with_async_retry(
                 tutor.generate_morning_new_terms,
                 existing,
@@ -2844,6 +2890,7 @@ async def job_morning_new_terms(
                 next_review_label=next_review_label,
                 connector_subtype=connector_subtype,
                 assigned_category_indices=assigned_cat_indices,
+                target_count=target_n,
                 silent=silent,
             )
 
@@ -2871,18 +2918,19 @@ async def job_morning_new_terms(
         if deferred_cards:
             extra_payload["deferred_cards"] = deferred_cards
 
+        total_steps_n = max(3, len(term_names) * 2 + 1)
         srs.set_active_challenge(
             session_type="morning_new_terms",
             target_terms=term_names,
             challenge_text=initial_msg,
             is_intraday=True,
             step=1,
-            total_steps=7,
+            total_steps=total_steps_n,
             extra=extra_payload or None,
         )
         _clear_retry_counter(cb_key)
 
-        footer = "\n\n<i>Reply with text or a voice note (15-min session: Step 1 of 7)</i>"
+        footer = f"\n\n<i>Reply with text or a voice note (Step 1 of {total_steps_n})</i>"
         await send_session_with_clean_notification(
             app.bot if app else None,
             target_chat,
@@ -4981,6 +5029,20 @@ async def cmd_chart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception as exc:
         logger.exception("Error generando gráfica /chart: %s", exc)
         await status.edit_text(f"⚠️ Could not render chart: {exc}")
+
+
+async def cmd_dayoff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Activa Día Libre hoy: protege la racha, reparte pendientes (<=8/día) y silencia retos automáticos hoy."""
+    if not update.message:
+        return
+    _clear_awaiting_input_flags(context)
+    res = await _dispatch_desktop_action({"action": "day_off"})
+    await update.message.reply_text(
+        f"☕ <b>Day off active!</b>\n\n{html.escape(str(res.get('action_note', '')))}\n"
+        "Automated challenges are muted for today. You can still practice manually anytime.",
+        parse_mode="HTML",
+        disable_notification=True,
+    )
 
 
 async def cmd_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -7896,6 +7958,7 @@ def main() -> None:
     app.add_handler(CommandHandler("add", cmd_add))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CommandHandler("schedule", cmd_schedule))
+    app.add_handler(CommandHandler(["dayoff", "freeze"], cmd_dayoff))
 
     app.add_handler(CallbackQueryHandler(handle_button_click))
     app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.VOICE | filters.AUDIO, handle_user_practice))
