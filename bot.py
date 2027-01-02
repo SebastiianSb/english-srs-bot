@@ -7862,6 +7862,7 @@ async def post_init(application: Application) -> None:
             BotCommand("mix", "10-question adaptive mix (Context, Preps, Traps, C1)"),
             BotCommand("production", "Active recall practice (3 steps)"),
             BotCommand("schedule", "View & edit automated schedules"),
+            BotCommand("dayoff", "Take a day off (protect streak & spread reviews)"),
             BotCommand("start", "Show bot status & schedule"),
         ]
     )

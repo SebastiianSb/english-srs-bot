@@ -112,6 +112,26 @@ export function TodayScreen() {
         ? resolveCommandFromSchedule(nextScheduled.item.cmd, isStreetDay)
         : 'review';
   const heroMod = heroCommand ? MODULE_BY_COMMAND[heroCommand] : null;
+  const pacing = state.pacing;
+  const dayOffActive = Boolean(pacing?.day_off_active);
+  const deferredCount = Number(pacing?.deferred_count ?? 0);
+  const dailyCap = Number(pacing?.daily_cap ?? 8);
+
+  const triggerDayOff = () => {
+    Alert.alert(
+      'Take a day off?',
+      `Protects your ${state.streak_current}d streak, spreads today's pending terms across the next 3–7 days (max ${dailyCap}/day), and mutes automated challenges for today. Zero terms are lost.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Activate Day off',
+          onPress: () => {
+            void runAction({ action: 'day_off' });
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: palette.background }}>
@@ -148,6 +168,42 @@ export function TodayScreen() {
               <Text style={[styles.demoPillText, { color: palette.amberText }]}>DEMO</Text>
             </Pressable>
           ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={dayOffActive ? 'Day off active today' : 'Take a day off'}
+            onPress={() => {
+              triggerHaptic('light');
+              if (dayOffActive) {
+                Alert.alert(
+                  'Day off active',
+                  `Your ${state.streak_current}d streak is protected today and automated reminders are muted.`,
+                );
+              } else {
+                triggerDayOff();
+              }
+            }}
+            style={[
+              styles.dayOffHeaderPill,
+              {
+                backgroundColor: dayOffActive ? palette.emeraldSoft : palette.surface,
+                borderColor: dayOffActive ? palette.emerald : palette.border,
+              },
+            ]}
+          >
+            <Coffee
+              size={14}
+              color={dayOffActive ? palette.emeraldText : palette.amberText}
+              strokeWidth={2.5}
+            />
+            <Text
+              style={[
+                styles.dayOffHeaderText,
+                { color: dayOffActive ? palette.emeraldText : palette.textSecondary },
+              ]}
+            >
+              {dayOffActive ? 'Off today' : 'Day off'}
+            </Text>
+          </Pressable>
           <Pressable
             onPress={() => {
               triggerHaptic('light');
@@ -268,27 +324,6 @@ export function TodayScreen() {
           });
         }
 
-        const pacing = state.pacing;
-        const dayOffActive = Boolean(pacing?.day_off_active);
-        const deferredCount = Number(pacing?.deferred_count ?? 0);
-        const dailyCap = Number(pacing?.daily_cap ?? 8);
-
-        const triggerDayOff = () => {
-          Alert.alert(
-            'Take a day off?',
-            `Protects your ${state.streak_current}d streak, spreads today's pending terms across the next 3–7 days (max ${dailyCap}/day), and mutes automated challenges for today. Zero terms are lost.`,
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Activate Day off',
-                onPress: () => {
-                  void runAction({ action: 'day_off' });
-                },
-              },
-            ],
-          );
-        };
-
         if (pendingCards.length === 0) {
           return (
             <View
@@ -357,30 +392,16 @@ export function TodayScreen() {
               <Text style={[styles.pendingHeaderLabel, { color: palette.textMuted }]}>
                 Pending ({pendingCards.length})
               </Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {!dayOffActive ? (
-                  <Pressable
-                    onPress={() => {
-                      triggerHaptic('light');
-                      triggerDayOff();
-                    }}
-                    style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
-                  >
-                    <Coffee size={13} color={palette.amberText} strokeWidth={2.4} />
-                    <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>Day off</Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('light');
-                    openModal({ type: 'history' });
-                  }}
-                  style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
-                >
-                  <History size={13} color={palette.textSecondary} strokeWidth={2.4} />
-                  <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>History</Text>
-                </Pressable>
-              </View>
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  openModal({ type: 'history' });
+                }}
+                style={[styles.historyPillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
+              >
+                <History size={13} color={palette.textSecondary} strokeWidth={2.4} />
+                <Text style={[styles.historyPillText, { color: palette.textSecondary }]}>History</Text>
+              </Pressable>
             </View>
             {deferredCount > 0 ? (
               <Text style={[styles.pacingHintText, { color: palette.textMuted }]}>
@@ -706,6 +727,19 @@ const styles = StyleSheet.create({
   },
   historyPillText: {
     fontSize: 11.5,
+    fontWeight: '800',
+  },
+  dayOffHeaderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    height: 38,
+  },
+  dayOffHeaderText: {
+    fontSize: 12,
     fontWeight: '800',
   },
   pacingHintText: {

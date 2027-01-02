@@ -14,6 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react-native';
+import * as Updates from 'expo-updates';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -79,7 +80,44 @@ export function SettingsModal() {
   const [tokenInput, setTokenInput] = useState(config.token);
   const [testing, setTesting] = useState(false);
   const [testingNotif, setTestingNotif] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [connMsg, setConnMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    try {
+      if (!Updates.isEnabled) {
+        setUpdateMsg('OTA updates are disabled in this dev build.');
+        return;
+      }
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        setUpdateMsg('You are already on the latest update.');
+        triggerHaptic('success');
+        return;
+      }
+      setUpdateMsg('Downloading update…');
+      await Updates.fetchUpdateAsync();
+      Alert.alert('Update ready', 'Restart now to apply the latest version?', [
+        { text: 'Later', style: 'cancel' },
+        {
+          text: 'Restart now',
+          onPress: () => {
+            void Updates.reloadAsync();
+          },
+        },
+      ]);
+      setUpdateMsg('Update downloaded — tap Restart now or reopen the app.');
+      triggerHaptic('success');
+    } catch (err) {
+      setUpdateMsg(err instanceof Error ? err.message : 'Unable to check for updates.');
+      triggerHaptic('error');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleTestNotif = async () => {
     setTestingNotif(true);
@@ -113,6 +151,56 @@ export function SettingsModal() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {/* Daily Pacing & Day off (Top card for instant visibility) */}
+        <TactileCard palette={palette} accentColor={state.pacing?.day_off_active ? palette.emerald : palette.amber} lipColor={state.pacing?.day_off_active ? palette.emeraldLip : palette.amberLip}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Coffee size={18} color={state.pacing?.day_off_active ? palette.emeraldText : palette.amberText} strokeWidth={2.5} />
+              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Daily pacing & day off</Text>
+            </View>
+            <BadgePill
+              label={`${state.pacing?.daily_cap ?? 8}/day`}
+              bg={palette.cobaltSoft}
+              fg={palette.cobaltText}
+              mono
+            />
+          </View>
+          <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+            {state.pacing?.day_off_active
+              ? 'Day off is active today. Your streak is protected and automated challenges are muted.'
+              : state.pacing && state.pacing.deferred_count > 0
+                ? `${state.pacing.deferred_count} extra term(s) are gently spread across the next 3–7 days so your backlog never snowballs.`
+                : 'If you miss days, extra terms are spread smoothly over 3–7 days (max 8/day) — zero terms are ever lost.'}
+          </Text>
+          {state.pacing?.day_off_active ? (
+            <BadgePill label="Day off active today" bg={palette.emeraldSoft} fg={palette.emeraldText} />
+          ) : (
+            <TactileButton
+              title="Take a day off (protect streak)"
+              variant="secondary"
+              compact
+              fullWidth
+              palette={palette}
+              icon={<Coffee size={15} color={palette.amberText} strokeWidth={2.5} />}
+              onPress={() => {
+                Alert.alert(
+                  'Take a day off?',
+                  `Protects your ${state.streak_current}d streak, spreads today's pending terms across 3–7 days (max ${state.pacing?.daily_cap ?? 8}/day), and mutes automated reminders today.`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Activate Day off',
+                      onPress: () => {
+                        void runAction({ action: 'day_off' });
+                      },
+                    },
+                  ],
+                );
+              }}
+            />
+          )}
+        </TactileCard>
+
         {/* Theme Selector */}
         <TactileCard palette={palette}>
           <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Appearance</Text>
@@ -462,54 +550,38 @@ export function SettingsModal() {
           />
         </TactileCard>
 
-        {/* Daily Pacing & Day off */}
+        {/* App Update Diagnostics */}
         <TactileCard palette={palette}>
           <View style={styles.rowBetween}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Coffee size={18} color={palette.amberText} strokeWidth={2.5} />
-              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>Daily pacing & day off</Text>
+              <RefreshCw size={16} color={palette.cobaltText} strokeWidth={2.5} />
+              <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>App updates</Text>
             </View>
             <BadgePill
-              label={`${state.pacing?.daily_cap ?? 8}/day`}
-              bg={palette.cobaltSoft}
-              fg={palette.cobaltText}
+              label={Updates.channel || 'preview'}
+              bg={palette.surfaceMuted}
+              fg={palette.textSecondary}
               mono
             />
           </View>
           <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-            {state.pacing?.day_off_active
-              ? 'Day off is active today. Your streak is protected and automated challenges are muted.'
-              : state.pacing && state.pacing.deferred_count > 0
-                ? `${state.pacing.deferred_count} extra term(s) are gently spread across the next 3–7 days so your backlog never snowballs.`
-                : 'If you miss days, extra terms are spread smoothly over 3–7 days (max 8/day) — zero terms are ever lost.'}
+            {`Build: ${Updates.updateId ? Updates.updateId.slice(0, 8) : 'embedded'} · Runtime: ${Updates.runtimeVersion || 'dev'}`}
           </Text>
-          {state.pacing?.day_off_active ? (
-            <BadgePill label="Day off active today" bg={palette.emeraldSoft} fg={palette.emeraldText} />
-          ) : (
-            <TactileButton
-              title="Take a day off (protect streak)"
-              variant="secondary"
-              compact
-              fullWidth
-              palette={palette}
-              icon={<Coffee size={15} color={palette.amberText} strokeWidth={2.5} />}
-              onPress={() => {
-                Alert.alert(
-                  'Take a day off?',
-                  `Protects your ${state.streak_current}d streak, spreads today's pending terms across 3–7 days (max ${state.pacing?.daily_cap ?? 8}/day), and mutes automated reminders today.`,
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Activate Day off',
-                      onPress: () => {
-                        void runAction({ action: 'day_off' });
-                      },
-                    },
-                  ],
-                );
-              }}
-            />
-          )}
+          {updateMsg ? (
+            <Text style={[styles.cardSub, { color: palette.cobaltText, marginTop: 0 }]}>
+              {updateMsg}
+            </Text>
+          ) : null}
+          <TactileButton
+            title="Check for update"
+            variant="secondary"
+            compact
+            fullWidth
+            loading={checkingUpdate}
+            palette={palette}
+            icon={<RefreshCw size={14} color={palette.textPrimary} strokeWidth={2.4} />}
+            onPress={() => void handleCheckUpdate()}
+          />
         </TactileCard>
 
         {/* Clean Human-Readable Snapshot */}
